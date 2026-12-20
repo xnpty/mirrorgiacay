@@ -1,0 +1,40 @@
+name: Báo lỗi
+description: Mô tả lỗi gặp phải khi sử dụng mirrorgiacay.
+title: "[Lỗi] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Nội dung bạn gửi ở đây sẽ được công khai. Vui lòng bỏ mã ghép đôi, tên thiết bị, số sê-ri, địa chỉ mạng và thông tin cá nhân.
+  - type: input
+    id: version
+    attributes:
+      label: Phiên bản
+      placeholder: mirrorgiacay 2.0.0, macOS 26, Intel, iOS 26
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Kết nối lúc gặp lỗi
+      options:
+        - Wi-Fi
+        - USB
+        - Cả hai
+        - Chưa kết nối
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Các bước để gặp lại lỗi
+      placeholder: Mở ứng dụng, chọn cách kết nối, sau đó…
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Điều gì đã xảy ra và bạn mong đợi điều gì?
+      description: Nếu thấy lỗi, hãy chép riêng dòng thông báo đã bỏ thông tin cá nhân.
+    validations:
+      required: true

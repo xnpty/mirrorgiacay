@@ -1,0 +1,64 @@
+# mirrorgiacay: show and control a USB-connected iPhone from a Mac window.
+# Regenerate mirrorgiacay.xcodeproj with:  xcodegen generate
+name: mirrorgiacay
+options:
+  deploymentTarget:
+    macOS: "13.0"
+  xcodeVersion: "15.2"
+  createIntermediateGroups: true
+  developmentLanguage: en
+settings:
+  base:
+    MACOSX_DEPLOYMENT_TARGET: "13.0"
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    CLANG_WARN_UNGUARDED_AVAILABILITY: YES_AGGRESSIVE
+    ALWAYS_SEARCH_USER_PATHS: NO
+  configs:
+    Debug:
+      ONLY_ACTIVE_ARCH: YES
+    Release:
+      ONLY_ACTIVE_ARCH: NO   # universal: Intel and Apple silicon
+      SWIFT_OPTIMIZATION_LEVEL: "-O"        # XcodeGen sets none, so Release would otherwise run at -Onone (debug speed)
+      SWIFT_COMPILATION_MODE: wholemodule   # cross-file inlining + SIMD for the per-frame pixel loops
+      GCC_OPTIMIZATION_LEVEL: "s"
+targets:
+  mirrorgiacay:
+    productName: mirrorgiacay
+    type: application
+    platform: macOS
+    sources:
+      - path: mirrorgiacay
+        excludes:
+          - "mirrorgiacay.entitlements"
+          - "Info.plist"
+      # The optional Python engine (Device > Control Engine): shipped inside the app so a downloaded copy can set it
+      # up on its own. The default, native engine needs neither.
+      - path: helper/mirrorgiacay_helper.py
+        buildPhase: resources
+      - path: scripts/install-helper.sh
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: mirrorgiacay
+        PRODUCT_BUNDLE_IDENTIFIER: local.mirrorgiacay.app
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "20"
+        ARCHS: "$(ARCHS_STANDARD)"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: mirrorgiacay/mirrorgiacay.entitlements
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_APP_SANDBOX: NO
+        COMBINE_HIDPI_IMAGES: YES
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: mirrorgiacay/Info.plist   # the keys build settings can't hold (Bonjour services); merged
+        INFOPLIST_KEY_CFBundleDisplayName: mirrorgiacay
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        INFOPLIST_KEY_NSPrincipalClass: NSApplication
+        INFOPLIST_KEY_NSCameraUsageDescription: "mirrorgiacay shows your iPhone's screen. macOS treats a USB-connected iPhone screen as a camera, so it needs Camera access. Nothing is recorded or sent anywhere."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "mirrorgiacay plays your iPhone's sound through your Mac while it is mirrored. macOS treats that sound as a microphone. Nothing is recorded or sent anywhere."
+        INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2026 xnpty. Additional notices in Licenses."
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/../Frameworks"]

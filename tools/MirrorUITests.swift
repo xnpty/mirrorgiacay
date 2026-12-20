@@ -1,0 +1,742 @@
+// Offline AppKit checks. Compiled separately by tools/test-native-ui.sh.
+// Never starts capture, opens a tunnel or sends an event to a physical device.
+import AppKit
+import AVFoundation
+import ImageIO
+
+/// AppKit doesn't expose public gesture event factories. Override only the fields
+/// read by the phone, so the full view → controller → wire message path runs.
+private final class TestGesture: NSEvent {
+    var gesturePhase: NSEvent.Phase = .began
+    var point = CGPoint.zero
+    var degrees: Float = 0
+    var zoom: CGFloat = 0
+    var delta = CGPoint.zero
+    var mods: NSEvent.ModifierFlags = []
+    var momentum: NSEvent.Phase = []
+    var time: TimeInterval = 10
+    override var phase: NSEvent.Phase { gesturePhase }
+    override var locationInWindow: NSPoint { point }
+    override var rotation: Float { degrees }
+    override var magnification: CGFloat { zoom }
+    override var scrollingDeltaX: CGFloat { delta.x }
+    override var scrollingDeltaY: CGFloat { delta.y }
+    override var isDirectionInvertedFromDevice: Bool { true }
+    override var momentumPhase: NSEvent.Phase { momentum }
+    override var hasPreciseScrollingDeltas: Bool { true }
+    override var modifierFlags: NSEvent.ModifierFlags { mods }
+    override var timestamp: TimeInterval { time }
+}
+
+private final class RecordingBackend: ControlBackend {
+    var onExit: ((String) -> Void)?
+    var onReply: ((String, Double, [String: Any]) -> Void)?
+    var isRunning = true
+    let supportsMultiTouch = true
+    var supportsDirectTyping = true
+    var messages: [[String: Any]] = []
+    var requests: [String] = []
+    func start(udid: String?) async throws {}
+    func stop() { isRunning = false }
+    func send(_ message: [String: Any], kind: String?) {
+        messages.append(message)
+        if let kind { requests.append(kind) }
+    }
+    var ops: [String] { messages.compactMap { $0["op"] as? String } }
+    func reset() { messages = []; requests = [] }
+}
+
+@main
+@MainActor
+private enum MirrorUITests {
+    static var assertions = 0
+    static var failures = 0
+
+    static func check(_ valid: Bool, _ name: String) {
+        assertions += 1
+        if !valid { print("FAIL   \(name)"); failures += 1 }
+    }
+
+    static func all<T: NSView>(_ root: NSView, _ type: T.Type) -> [T] {
+        root.subviews.flatMap { view -> [T] in
+            if let v = view as? T { return [v] }
+            return all(view, type)
+        }
+    }
+
+    static func save(_ view: NSView, name: String) {
+        guard let path = ProcessInfo.processInfo.environment["MIRRORGIACAY_PREVIEWS"] else { return }
+        let folder = URL(fileURLWithPath: path)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        view.layoutSubtreeIfNeeded()
+        guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: image)
+        let png = image.representation(using: .png, properties: [:])
+        try? png?.write(to: folder.appendingPathComponent(name + ".png"))
+    }
+
+    // Render the same offscreen view twice. The rim may change the transparent
+    // corners, but every opaque pixel of the phone must stay identical.
+    static func rgba(_ view: NSView) -> [UInt8] {
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return [] }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let image = rep.cgImage else { return [] }
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        bytes.withUnsafeMutableBytes { storage in
+            let context = CGContext(data: storage.baseAddress, width: image.width, height: image.height,
+                                    bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return bytes
+    }
+
+    static func testMenu(_ controller: MirrorWindowController) {
+        let delegate = AppDelegate()
+        let main = delegate.buildMenu(for: controller)
+        check(main.items.first?.title == "mirrorgiacay", "app menu name")
+        let project = "xnpty/mirrorgiacay"
+        check(MirrorWindowController.repoPage.absoluteString == "https://github.com/\(project)", "source link")
+        check(UpdateChecker.latestReleaseAPI.absoluteString == "https://api.github.com/repos/\(project)/releases/latest", "update link")
+        check(UpdateChecker.latestReleasePage.absoluteString == "https://github.com/\(project)/releases/latest", "release link")
+        let edit = main.item(withTitle: L("Edit", "Sửa"))?.submenu
+        check(edit?.items.first { $0.action == #selector(MirrorWindowController.composeText) }?.keyEquivalent == "t", "type shortcut")
+        check(edit?.items.first { $0.action == #selector(MirrorView.paste(_:)) }?.keyEquivalent == "v", "paste shortcut")
+        let device = main.item(withTitle: L("Device", "Thiết bị"))?.submenu
+        check(device?.items.contains { $0.action == #selector(MirrorWindowController.useAppleMirroring) } == true, "system app handoff")
+        let air = main.item(withTitle: "AirPlay")?.submenu
+        let entry = air?.items.first { $0.action == #selector(MirrorWindowController.openAirPlay) }
+        check(entry?.keyEquivalent == "5" && entry?.keyEquivalentModifierMask == .command, "AirPlay shortcut")
+        check(entry?.target === controller, "AirPlay is accessible while reading the welcome page")
+        check(device?.items.contains { $0.action == #selector(MirrorWindowController.openAirPlay) } == true, "Device menu shortcut to AirPlay")
+        #if canImport(AirPlayLink)
+        check(AirPlaySession.available, "native AirPlay integration")
+        #endif
+        guard let view = main.item(withTitle: L("View", "Xem"))?.submenu else {
+            check(false, "View menu")
+            return
+        }
+        let actions = [#selector(MirrorWindowController.pressHome), #selector(MirrorWindowController.openAppSwitcher),
+                       #selector(MirrorWindowController.openSpotlight), #selector(MirrorWindowController.openControlCenter)]
+        for (i, action) in actions.enumerated() {
+            let entry = view.items.first { $0.action == action }
+            check(entry?.keyEquivalent == String(i + 1) && entry?.keyEquivalentModifierMask == .command, "shortcut \(i + 1)")
+        }
+        let levels = view.item(withTitle: L("Sharpness", "Độ nét"))?.submenu?.items ?? []
+        check(levels.map(\.title) == PictureDetail.allCases.map(\.title), "all sharpness levels")
+        check(levels.allSatisfy { $0.target === controller }, "sharpness directed to phone")
+        for item in levels { _ = controller.validate(item) }
+        check(levels.filter { $0.state == .on }.map(\.tag) == [PictureDetail.current.rawValue], "one active sharpness")
+        print("Checked mirrorgiacay menus, shortcuts and active video setting")
+    }
+
+    static func testGeometry() {
+        let sizes = [CGSize(width: 1170, height: 2532), CGSize(width: 750, height: 1334),
+                     CGSize(width: 1320, height: 2868), CGSize(width: 2048, height: 2732)]
+        let displays = [CGRect(x: 0, y: 26, width: 1280, height: 675),
+                        CGRect(x: -2048, y: -120, width: 2048, height: 1080)]
+        for display in displays {
+            for size in sizes {
+                let landscape = CGSize(width: size.height, height: size.width)
+                var previous = CGRect(x: display.maxX - 360, y: display.minY, width: 360, height: 600)
+                for long: CGFloat in [300, 660, 980, 2560] {
+                    for video in [size, landscape, size] {
+                        let frame = PhoneGeometry.frame(video: video, longSide: long, in: display, from: previous, turning: true)
+                        let visible = PhoneGeometry.screenRect(frame)
+                        check(display.contains(frame), "window stays on screen \(frame)")
+                        check(abs(visible.width - visible.height * video.width / video.height) <= 1.5, "no stretch \(frame)")
+                        check(min(visible.width, visible.height) >= PhoneGeometry.minimumWidth, "minimum size")
+                        let scale = PhoneGeometry.turnScale(for: visible.size, in: display.size)
+                        check(hypot(visible.width, visible.height) * scale <= min(display.width, display.height) + 0.5, "turn fits")
+                        previous = frame
+                    }
+                }
+            }
+        }
+        check(PhoneGeometry.angle(from: "rot0", to: "rot90", landscape: true) == -.pi/2, "clockwise")
+        check(PhoneGeometry.angle(from: "rot90", to: "rot0", landscape: false) == .pi/2, "reverse clockwise")
+        check(PhoneGeometry.angle(from: "rot0", to: "rot270", landscape: true) == .pi/2, "counterclockwise")
+        check(PhoneGeometry.angle(from: "rot270", to: "rot0", landscape: false) == -.pi/2, "reverse counterclockwise")
+        check(PhoneGeometry.angle(from: nil, to: nil, landscape: true) == -PhoneGeometry.angle(from: nil, to: nil, landscape: false),
+              "view-only return arc")
+        let input = NativeControl.toPanel(0.25, 0.75, "rot90")
+        check(input.0 == 0.75 && input.1 == 0.75, "90-degree touch mapping")
+        let reverse = NativeControl.toPanel(0.25, 0.75, "rot270")
+        check(reverse.0 == 0.25 && reverse.1 == 0.25, "270-degree touch mapping")
+        let se = DeviceSpec.lookup(productType: "iPhone12,8", deviceClass: "iPhone", videoSize: sizes[1])
+        check(HomeIndicator.rect(in: CGRect(origin: .zero, size: sizes[1]), spec: se).isEmpty, "no phantom Home on SE")
+        print("Checked geometry on two displays, rotation directions and the Home hit area")
+    }
+
+    static func testReceiverPanel(_ window: NSWindow) {
+        let receiver = AirPlaySession()
+        guard let root = receiver.previewPanel(near: window, failure: "Bonjour error -65555") else {
+            check(false, "missing AirPlay panel"); return
+        }
+        func visibleButtons() -> [NSButton] {
+            root.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
+        }
+        func text() -> String {
+            root.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined()
+        }
+        check(receiver.active && !receiver.connected && !receiver.streaming, "error stays visible without becoming a stream")
+        check(text().contains("-65555") && !text().contains("mirrorgiacay-ABCD"), "no false advertisement")
+        check(visibleButtons().count == 3, "stop, settings and retry")
+        for button in visibleButtons() { check(root.bounds.contains(button.frame), "airplay action in bounds") }
+        save(root.superview ?? root, name: "AirPlayBlocked")
+        visibleButtons().last?.performClick(nil)
+        check(receiver.active && !text().contains("-65555"), "retry keeps same panel")
+        _ = receiver.previewPanel(near: window, failure: "Bonjour error -65570")
+        check(visibleButtons().count == 3 && text().contains("-65570"), "policy denied can retry")
+        _ = receiver.previewPanel(near: window, failure: "Listener failed")
+        check(visibleButtons().count == 2 && text().contains("Listener failed"), "other failures omit permission settings")
+        visibleButtons().last?.performClick(nil)
+        _ = receiver.previewPanel(near: window, failure: nil)
+        check(text().contains("mirrorgiacay-ABCD"), "show exact name only when advertised")
+        check(visibleButtons().count == 2 && visibleButtons().last?.isEnabled == false, "no unpaired gestures")
+        receiver.canControl = true
+        check(visibleButtons().last?.isEnabled == true, "paired Control Center button")
+        save(root.superview ?? root, name: "AirPlayReady")
+        visibleButtons().first?.performClick(nil)
+        check(!receiver.active && !receiver.streaming, "stop from panel")
+        print("Checked AirPlay permission, retry, pairing instructions and stop")
+    }
+
+    static func testTurn(_ window: NSWindow) {
+        func frame(_ width: Int, _ height: Int, _ value: Int32) -> CVPixelBuffer {
+            var out: CVPixelBuffer?
+            precondition(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, nil, &out) == 0)
+            let image = out!
+            CVPixelBufferLockBaseAddress(image, [])
+            for index in 0...1 {
+                memset(CVPixelBufferGetBaseAddressOfPlane(image, index), index == 0 ? value : 128,
+                       CVPixelBufferGetBytesPerRowOfPlane(image, index) * CVPixelBufferGetHeightOfPlane(image, index))
+            }
+            CVPixelBufferUnlockBaseAddress(image, [])
+            return image
+        }
+        let portrait = frame(360, 780, 180)
+        let landscape = frame(780, 360, 100)
+        let receiver = AirPlaySession()
+        var firsts: [Bool] = []
+        var samples: [CMSampleBuffer] = []
+        var resumed = 0
+        receiver.onPicture = { sample, previous, pixel, first in
+            check(CMSampleBufferGetImageBuffer(sample) === pixel, "AirPlay sample wraps the latest image")
+            check(first ? previous == nil : previous === portrait, "AirPlay rotation gets the actual previous image")
+            firsts.append(first)
+            samples.append(sample)
+        }
+        receiver.onStop = { wasLive in if wasLive { resumed += 1 } }
+        receiver.receive(portrait)
+        receiver.receive(landscape)
+        check(firsts == [true,false] && receiver.last === landscape, "AirPlay live state")
+        receiver.stop()
+        receiver.stop()
+        check(resumed == 1 && !receiver.streaming && receiver.last == nil, "resume paired mode only once")
+        if samples.count == 2 {
+            let queue = AirPlayImageQueue()
+            queue.submit(samples[0], display: CGSize(width: 180, height: 390), detail: .sharp)
+            queue.finishWork()
+            let old = queue.take()
+            check(old?.source === portrait && old?.pixels.width == 180, "presentation uses actual screen pixels")
+            for i in 0..<120 {
+                let wide = i % 2 != 0
+                let target = wide ? CGSize(width: 390, height: 180) : CGSize(width: 180, height: 390)
+                queue.submit(samples[i % 2], display: target, detail: .extraSharp)
+            }
+            queue.finishWork()
+            let latest = queue.take()
+            check(latest?.source === landscape && latest?.pixels.height == 180, "latest orientation wins")
+            check(queue.take() == nil, "no queue of stale frames")
+            for (image, level) in [(old,191),(latest,98)] {
+                guard let image, let data = image.pixels.dataProvider?.data,
+                      let base = CFDataGetBytePtr(data) else { check(false,"image bytes"); continue }
+                let rows = (0..<image.pixels.height)
+                let valid = rows.allSatisfy { row in
+                    let line = base.advanced(by: row * image.pixels.bytesPerRow)
+                    return stride(from: 0, to: image.pixels.width, by: 8).allSatisfy { x in
+                        abs(Int(line[4 * x + 1]) - level) < 3
+                    }
+                }
+                check(valid, "whole immutable image, including first and last row")
+            }
+            queue.submit(samples[1], display: .zero, detail: .original)
+            queue.clear()
+            queue.finishWork()
+            check(queue.take() == nil, "late frame never returns after disconnect")
+            print("Checked atomic presentation, 120 rapid frame changes and clearing in-flight work")
+        }
+        if let still = StillRenderer.softwareImage(portrait),
+           let data = still.dataProvider?.data, let px = CFDataGetBytePtr(data) {
+            check(still.width == 360 && still.height == 780, "unchanged screen shot size")
+            check(px[0] == 255 && abs(Int(px[1]) - 191) <= 2, "visible CPU snapshot, correct level")
+        } else { check(false, "software snapshot unavailable") }
+        var done = 0
+        let target = CGRect(origin: CGPoint(x: 60, y: 120), size: PhoneGeometry.outerSize(for: CGSize(width: 780, height: 360)))
+        let size = CGSize(width: 1440, height: 900)
+        let missing = PhoneTurn(owner: window, to: target, radius: 48, old: nil, new: landscape, availableSize: size) {}
+        check(missing == nil, "skip animation without old frame")
+        guard let turn = PhoneTurn(owner: window, to: target, radius: 48, old: portrait, new: landscape,
+                                   availableSize: size, completion: { done += 1 }) else {
+            check(false, "turn creation")
+            return
+        }
+        turn.play(from: "rot0", to: "rot90")
+        turn.play(from: "rot0", to: "rot270")
+        turn.end()
+        turn.end()
+        check(done == 1 && window.alphaValue == 1, "interrupted turn restores window exactly once")
+        if let normal = PhoneTurn(owner: window, to: target, radius: 48, old: portrait, new: landscape,
+                                  availableSize: size, completion: { done += 1 }) {
+            window.alphaValue = 0
+            normal.play(from: "rot0", to: "rot270")
+            RunLoop.main.run(until: Date().addingTimeInterval(PhoneTurn.duration + 0.35))
+            check(done == 2 && window.alphaValue == 1, "completed turn restores live window once")
+            normal.end()
+            check(done == 2, "completion is idempotent")
+        } else { check(false, "normal turn creation") }
+        print("Checked visible rotation snapshots and interrupted animation cleanup")
+    }
+
+    static func testLaunchIntro() {
+        for choice in [true, false] {
+            let intro = LaunchIntroController()
+            var answers: [Bool] = []
+            intro.onFinish = { answers.append($0) }
+            guard let window = intro.window, let root = window.contentView else {
+                check(false, "missing welcome window")
+                return
+            }
+            root.layoutSubtreeIfNeeded()
+            check(root.bounds.size == CGSize(width: 640, height: 680), "welcome size")
+            check(root.subviews.compactMap { $0 as? NSTextField }.count == 7, "title and three welcome rows")
+            check(all(root, NSImageView.self).filter { $0.image != nil }.count == 3, "welcome symbols")
+            let buttons = all(root, NSButton.self)
+            check(buttons.count == 3, "link and two actions")
+            if choice { save(root.superview ?? root, name: "Welcome") }
+            let button = buttons.first { $0.keyEquivalent == (choice ? "\r" : "\u{1b}") }
+            if choice { check(button?.title.contains("AirPlay") == true, "visible AirPlay action on welcome page") }
+            button?.performClick(nil)
+            button?.performClick(nil)
+            check(answers == [choice], "welcome completes exactly once")
+        }
+        let network = USBMux.Device(deviceID: 1, udid: "A", connectionType: "Network")
+        let other = USBMux.Device(deviceID: 2, udid: "B", connectionType: "Network")
+        let usb = USBMux.Device(deviceID: 3, udid: "C", connectionType: "USB")
+        check(MirrorWindowController.finderPhone(in: [network]) == network, "paired network phone candidate")
+        check(MirrorWindowController.finderPhone(in: [network, other]) == nil, "ambiguous network phones")
+        check(MirrorWindowController.finderPhone(in: [usb]) == nil, "USB is not wireless")
+        print("Checked welcome artwork, actions and paired Wi-Fi discovery")
+    }
+
+    static func testChooser(_ controller: MirrorWindowController, _ win: NSWindow, _ phone: MirrorView) {
+        let root = win.contentView!
+        var choices: [Connection?] = []
+        ConnectionChooser.show(on: win, suggested: .cable, cancellable: false) { choices.append($0) }
+        root.layoutSubtreeIfNeeded()
+        guard let chooser = all(root, ConnectionChooser.self).first else { check(false, "chooser"); return }
+        check(win.firstResponder === chooser, "chooser receives keyboard")
+        check(choices.isEmpty && controller.connection == nil, "no implicit capture")
+        check(chooser.bounds.size == phone.bounds.size, "chooser fits phone")
+        check(win.title == "mirrorgiacay", "app name in the window title")
+        check(all(chooser, NSTextField.self).contains { $0.stringValue == "mirrorgiacay" }, "app name in the chooser")
+        let host = root as! PhoneWindowRoot
+        host.onPointer?(CGPoint(x: root.bounds.midX, y: root.bounds.maxY - 6))
+        root.layoutSubtreeIfNeeded()
+        func checkJoinedTitle() {
+            guard let bar = all(root, PhoneBar.self).first,
+                  let material = all(root, PhoneSurround.self).first,
+                  let backingIndex = root.subviews.firstIndex(of: material),
+                  let phoneIndex = root.subviews.firstIndex(of: phone) else {
+                check(false, "missing joined title bar")
+                return
+            }
+            check(backingIndex < phoneIndex, "backdrop is behind the phone")
+            check(material.hitTest(.zero) == nil, "backdrop never intercepts a click")
+            check(bar.frame.minY == phone.frame.maxY && bar.frame.width == root.bounds.width, "title meets phone exactly")
+            check(!bar.frame.intersects(phone.frame) && bar.frame.height == PhoneGeometry.headroom, "no title controls over phone")
+            check(material.frame == root.bounds, "one piece of glass around entire body")
+            check(phone.frame == PhoneGeometry.screenRect(root.bounds), "no change in screen dimensions")
+            check(phone.frame.minY == 7 && phone.frame.minX == 7 && root.bounds.maxX - phone.frame.maxX == 7, "outside rim")
+        }
+        checkJoinedTitle()
+        let glassPixels = rgba(root)
+        save(root, name: "Window")
+        if let frameView = root.superview { save(frameView, name: "WindowFrame") }
+        let fixed = phone.frame
+        host.onPointer?(CGPoint(x: root.bounds.midX, y: root.bounds.midY))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        check(all(root, PhoneSurround.self).first?.isHidden == true, "glass hides away from top")
+        check(all(root, PhoneBar.self).first?.isHidden == true, "buttons hide away from top")
+        check(win.standardWindowButton(.closeButton)?.isHidden == true, "traffic lights hide")
+        check(phone.frame == fixed, "hover does not move phone")
+        let barePixels = rgba(root)
+        if barePixels.count == glassPixels.count, !glassPixels.isEmpty {
+            var count = 0, changed = 0, rim = 0
+            for i in stride(from: 0, to: barePixels.count, by: 4) {
+                if barePixels[i + 3] == 255 {
+                    count += 1
+                    if barePixels[i] != glassPixels[i] || barePixels[i + 1] != glassPixels[i + 1]
+                        || barePixels[i + 2] != glassPixels[i + 2] || glassPixels[i + 3] != 255 { changed += 1 }
+                } else if glassPixels[i + 3] > barePixels[i + 3] { rim += 1 }
+            }
+            check(count > 100000 && changed == 0, "no opaque pixels moved during hover")
+            if NSScreen.main == nil { check(rim > 10000, "rim visible outside phone") }
+            print("Checked \(count) opaque phone pixels on hover, \(changed) changed")
+        } else { check(false, "cannot compare phone renders") }
+        if let frameView = root.superview { save(frameView, name: "Normal") }
+        host.onPointer?(CGPoint(x: root.bounds.midX, y: phone.frame.maxY - 10))
+        check(all(root, PhoneSurround.self).first?.isHidden == false, "show only at phone top")
+        host.onPointer?(nil)
+        host.onPointer?(CGPoint(x: root.bounds.midX, y: root.bounds.maxY - 13))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+        check(all(root, PhoneSurround.self).first?.isHidden == false, "rapid re-entry cancels stale hide")
+        let buttons = all(chooser, NSButton.self).filter { !$0.isHidden && !$0.title.isEmpty }
+        check(buttons.count == 2, "two transport choices")
+        if AirPlaySession.available {
+            check(buttons.contains { $0.title.contains("AirPlay") }, "visible AirPlay action on connection page")
+        }
+        for button in buttons {
+            let hit = phone.convert(button.bounds, from: button)
+            check(phone.bounds.contains(hit) && hit.height >= 36, "choice is reachable \(hit)")
+        }
+        save(phone, name: "Launch")
+        for (width, height) in [(244, 528), (528, 244), (700, 324), (360, 779)] {
+            win.contentMinSize = .zero
+            win.setContentSize(PhoneGeometry.outerSize(for: CGSize(width: CGFloat(width), height: CGFloat(height))))
+            root.layoutSubtreeIfNeeded()
+            checkJoinedTitle()
+            for button in buttons { check(phone.bounds.contains(phone.convert(button.bounds, from: button)), "visible \(width)×\(height)") }
+            save(phone, name: "Choose-\(width)")
+        }
+        func key(_ code: UInt16) {
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                            windowNumber: win.windowNumber, context: nil, characters: "",
+                                            charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) {
+                chooser.keyDown(with: event)
+            }
+        }
+        key(125)
+        key(36)
+        key(36)
+        check(choices.count == 1 && choices.first == .wifi, "arrow, return, exactly once")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        check(!ConnectionChooser.isShowing(on: win), "chooser removed")
+        print("Checked startup, USB/Wi-Fi, compact layout and keyboard input")
+    }
+
+    static func testWiFiFrames() {
+        let decoder = WirelessImageDecoder()
+        let renderer = RGBDisplay()
+        check(NativeDevice.versionLimited("Remote control requires iOS 27.0 or later on this device."), "iOS video version rejection")
+        check(!NativeDevice.versionLimited("The phone is locked."), "locked is not a version error")
+        check((try? CompatibleVideo.picture(.dict([("image", .data(Data()))]))) == nil, "no empty frames")
+        check((try? CompatibleVideo.picture(.dict([]))) == nil, "no missing frames")
+        check((try? decoder.frame(Data([0,1,2]), at: 0)) == nil, "reject non-PNG")
+        for (w,h) in [(120,256), (256,120), (117,253), (120,256)] {
+            let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: w, height: h/2))
+            let bytes = NSMutableData()
+            let dest = CGImageDestinationCreateWithData(bytes, "public.png" as CFString, 1, nil)!
+            CGImageDestinationAddImage(dest, context.makeImage()!, nil)
+            check(CGImageDestinationFinalize(dest), "generate synthetic display image")
+            do {
+                let data = try CompatibleVideo.picture(.dict([("image",.data(bytes as Data))]))
+                let (sample, pixel) = try decoder.frame(data, at: 2.25)
+                check(CVPixelBufferGetWidth(pixel) == w + w%2 && CVPixelBufferGetHeight(pixel) == h + h%2, "wireless even dimensions")
+                check(VideoColor.isUsable(pixel), "wireless colour plane")
+                check(CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, "full-range output")
+                check(CMSampleBufferGetPresentationTimeStamp(sample).seconds == 2.25, "wireless arrival timestamp")
+                guard let image = StillRenderer.softwareImage(pixel), let raw = image.dataProvider?.data,
+                      let pixels = CFDataGetBytePtr(raw) else { check(false, "wireless image unavailable"); continue }
+                let top = 4 * (w/2) + (h/4) * image.bytesPerRow
+                let bottom = top + (h/2) * image.bytesPerRow
+                check(pixels[top+1] > 247 && pixels[top+2] < 6 && pixels[top+3] < 6, "red at top \(pixels[top+1]) \(pixels[top+2]) \(pixels[top+3])")
+                check(pixels[bottom+3] > 247 && pixels[bottom+1] < 6, "blue at bottom")
+                check(renderer.render(sample) != nil, "Wi-Fi display on Intel")
+            } catch { check(false, "decode Wi-Fi test image \(error)") }
+        }
+        print("Checked synthetic Wi-Fi images, orientation, colour, resizing, timing and invalid input")
+    }
+
+    static func testKeyboard(_ controller: MirrorWindowController, _ win: NSWindow, _ phone: MirrorView) {
+        let remote = controller.remote
+        let backend = RecordingBackend()
+        phone.isLive = true
+        remote.connectForTesting(backend)
+        func key(_ code: UInt16, _ chars: String, _ modifiers: NSEvent.ModifierFlags = []) {
+            let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: win.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,
+                isARepeat: false, keyCode: code)!
+            phone.keyDown(with: e)
+        }
+        key(0, "A", .shift)
+        check(backend.ops == ["typekey"] && backend.messages.first?["usage"] as? Int == 4 &&
+              backend.messages.first?["shift"] as? Bool == true, "physical Shift-A")
+        backend.reset()
+        for code: UInt16 in [51,117,36,48,53,123,124,125,126] { key(code,"") }
+        check(backend.messages.compactMap { $0["name"] as? String } ==
+              ["backspace","forwardDelete","enter","tab","escape","left","right","down","up"], "editing and navigation")
+        check(VirtualKeyboard.namedKeys["forwardDelete"] == 0x4c, "forward delete HID usage")
+        let input = "Tiếng Việt 🇻🇳\nCà phê"
+        backend.reset()
+        phone.insertText(input, replacementRange: NSRange(location: NSNotFound, length: 0))
+        check(backend.ops == ["type"] && backend.messages.first?["text"] as? String == input, "Character Viewer Unicode")
+        backend.reset()
+        remote.paste(input)
+        check(backend.ops == ["paste"] && backend.messages.first?["text"] as? String == input, "one direct Unicode paste")
+        backend.reset()
+        backend.supportsDirectTyping = false
+        var initial: [String] = []
+        let saved = phone.onComposeText
+        phone.onComposeText = { initial.append($0) }
+        key(0, "a")
+        phone.insertText(input, replacementRange: NSRange(location: NSNotFound, length: 0))
+        check(initial == ["a", input] && backend.ops.isEmpty, "composer sees initial characters without sending them")
+        phone.onComposeText = saved
+        var copies = 0
+        remote.onTextCopied = { copies += 1 }
+        let session = remote.textSession
+        let draft = PhoneTyping(initial: input, clipboardOnly: true) { value in
+            if let value { remote.sendDraft(value, session: session) }
+        }
+        check(draft.editor.string == input && draft.editor.selectedRange().location == input.utf16.count, "Mac editor input and selection")
+        if let root = draft.window?.contentView { save(root.superview ?? root, name: "Keyboard") }
+        draft.sendText()
+        draft.sendText()
+        check(backend.ops == ["copy"] && backend.messages.first?["text"] as? String == input &&
+              draft.editor.string.isEmpty, "one copy and clear draft")
+        check(copies == 0, "no premature copy acknowledgement")
+        backend.onReply?("copy", 2.0, ["ok": true])
+        check(copies == 1, "acknowledge confirmed copy")
+        var cancelled = false
+        let cancel = PhoneTyping(initial: "hi", clipboardOnly: false) { value in cancelled = value == nil }
+        cancel.cancelText()
+        check(cancelled && cancel.editor.string.isEmpty, "cancel draft")
+        let second = RecordingBackend()
+        remote.connectForTesting(second)
+        check(!remote.sendDraft(input, session: session) && second.ops.isEmpty, "no stale drafts after reconnect")
+        let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        for x in [20,1024] {
+            let phoneRect = CGRect(x: x, y: 60, width: 372, height: 805)
+            let frame = PhoneTyping.frame(for: CGSize(width: 368, height: 235), near: phoneRect, on: visible)
+            check(visible.contains(frame) && !frame.intersects(phoneRect), "separate keyboard panel")
+        }
+        phone.isLive = false
+        print("Checked physical keys, Vietnamese composition, copy, cancel and session isolation")
+    }
+
+    static func testTrackpad(_ phone: MirrorView, _ mock: RecordingBackend) {
+        func number(_ item: [String: Any]?, _ key: String) -> CGFloat {
+            item?[key] as? CGFloat ?? -10
+        }
+        let event = TestGesture()
+        event.point = phone.convert(CGPoint(x: phone.videoRect.midX, y: phone.videoRect.midY), to: nil)
+        phone.magnify(with: event)
+        event.gesturePhase = .changed
+        event.zoom = 0.5
+        phone.magnify(with: event)
+        event.gesturePhase = .ended
+        event.zoom = 0
+        phone.magnify(with: event)
+        check(mock.ops == ["down", "move", "move", "up"], "pinch sequence")
+        check(mock.messages.allSatisfy { $0["x2"] != nil && $0["y2"] != nil }, "two contacts throughout")
+        check(number(mock.messages.last, "x2") > number(mock.messages.first, "x2") &&
+              number(mock.messages.last, "x") < number(mock.messages.first, "x"), "pinch spreads about centre")
+        mock.reset()
+        event.gesturePhase = .began
+        event.degrees = 90
+        phone.rotate(with: event)
+        phone.magnify(with: event)
+        phone.cancelInteractions()
+        check(mock.ops == ["down", "move", "up"], "rotation owns both contacts until cancelled")
+        check(abs(number(mock.messages.last, "x2") - 0.5) < 0.002 &&
+              number(mock.messages.last, "y2") < 0.5 && number(mock.messages.last, "y") > 0.5, "rotation sense")
+        mock.reset()
+        event.mods = [.shift]
+        event.delta.y = 42
+        phone.scrollWheel(with: event)
+        event.time += 0.05
+        event.gesturePhase = .ended
+        event.delta.y = 0
+        phone.scrollWheel(with: event)
+        check(mock.ops.first == "down" && mock.ops.last == "up", "trackpad swipe lifts")
+        check(number(mock.messages.last, "x") > 0.5 && abs(number(mock.messages.last, "y") - 0.5) < 0.002,
+              "shift scroll changes only X")
+        mock.reset()
+        event.momentum = .began
+        event.delta.y = 25
+        phone.scrollWheel(with: event)
+        check(mock.messages.isEmpty, "no second swipe for Mac inertia")
+        print("Checked two-finger pinch, trackpad rotation, shift-scroll and inertia")
+    }
+
+    static func testTouch(_ controller: MirrorWindowController, _ win: NSWindow, _ phone: MirrorView) {
+        let mock = RecordingBackend()
+        let remote = controller.remote
+        phone.isLive = true
+        remote.connectForTesting(mock)
+        phone.videoSize = CGSize(width: 1170, height: 2532)
+        phone.layoutSubtreeIfNeeded()
+        let t = CACurrentMediaTime()
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ delay: Double) -> NSEvent {
+            let point = phone.convert(NSPoint(x: x, y: y), to: nil)
+            return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: t + delay,
+                                      windowNumber: win.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        let cx = phone.videoRect.midX, cy = phone.videoRect.midY
+        let bar = HomeIndicator.rect(in: phone.videoRect, spec: phone.spec)
+        let bottom = bar.midY
+        check(phone.videoRect.maxY - bar.minY < 10, "Home starts in the last ten points")
+        phone.mouseDown(with: mouse(.leftMouseDown, cx, bar.minY - 1, 0))
+        phone.mouseUp(with: mouse(.leftMouseUp, cx, bar.minY - 1, 0.1))
+        check(mock.ops == ["down", "up"], "one point above indicator belongs to app")
+        mock.reset()
+        check(bar.contains(CGPoint(x: cx, y: bottom)), "indicator location")
+        phone.mouseDown(with: mouse(.leftMouseDown, cx, bottom, 0))
+        check(mock.messages.isEmpty, "defer until Home tap or drag is known")
+        phone.mouseUp(with: mouse(.leftMouseUp, cx, bottom, 0.1))
+        check(mock.ops == ["button"] && mock.messages[0]["name"] as? String == "home", "Home without duplicate tap")
+        mock.reset()
+        phone.mouseDown(with: mouse(.leftMouseDown, cx, bottom, 0))
+        phone.mouseDragged(with: mouse(.leftMouseDragged, cx, cy, 0.12))
+        phone.mouseUp(with: mouse(.leftMouseUp, cx, cy, 0.21))
+        check(mock.ops == ["down", "move", "up"], "bottom drag remains a swipe")
+        check(mock.messages.allSatisfy { $0["edge"] as? Int == 3 } && mock.messages.first?["y"] as? CGFloat == 1,
+              "drag from Home uses the actual bottom edge")
+        mock.reset()
+        let beforeTap = phone.layer?.sublayers?.map(ObjectIdentifier.init)
+        let beforeAnimations = phone.layer?.sublayers?.map { $0.animationKeys() ?? [] }
+        phone.mouseDown(with: mouse(.leftMouseDown, cx, cy, 0))
+        check(phone.layer?.sublayers?.map(ObjectIdentifier.init) == beforeTap, "no click overlay added")
+        check(phone.layer?.sublayers?.map { $0.animationKeys() ?? [] } == beforeAnimations, "no mouse press animation")
+        phone.mouseUp(with: mouse(.leftMouseUp, cx, cy, 0.1))
+        check(phone.layer?.sublayers?.map { $0.animationKeys() ?? [] } == beforeAnimations, "no release animation")
+        check(mock.ops == ["down", "up"], "single tap")
+        check(mock.messages.allSatisfy { $0["edge"] == nil }, "no edge flag on next tap")
+        if let x = mock.messages.first?["x"] as? CGFloat, let y = mock.messages.first?["y"] as? CGFloat {
+            check(abs(x - 0.5) + abs(y - 0.5) < 0.003, "centre normalized")
+        } else { check(false, "missing tap coordinates") }
+        mock.reset()
+        phone.mouseDown(with: mouse(.leftMouseDown, cx, cy, 0))
+        phone.mouseDragged(with: mouse(.leftMouseDragged, -20, cy, 0.15))
+        phone.cancelInteractions()
+        phone.mouseUp(with: mouse(.leftMouseUp, cx, cy, 0.3))
+        check(mock.ops == ["down", "move", "up"], "focus loss releases held finger exactly once")
+        check((mock.messages.last?["x"] as? CGFloat ?? -1) >= 0, "drag clamps to phone")
+        mock.reset()
+        phone.rightMouseDown(with: mouse(.rightMouseDown, cx, cy, 0))
+        check(mock.ops == ["path"] && mock.requests == ["long press"], "secondary click long press")
+        mock.reset()
+        testTrackpad(phone, mock)
+        phone.isTurning = true
+        phone.mouseDown(with: mouse(.leftMouseDown, cx, cy, 0))
+        phone.mouseUp(with: mouse(.leftMouseUp, cx, cy, 0.1))
+        phone.isTurning = false
+        check(mock.messages.isEmpty, "no accidental taps during turn")
+        if let root = win.contentView as? PhoneWindowRoot,
+           let button = all(root, BarButton.self).first(where: { $0.action == #selector(MirrorWindowController.openAppSwitcher) }) {
+            root.onPointer?(NSPoint(x: root.bounds.midX, y: root.bounds.maxY - 12))
+            root.layoutSubtreeIfNeeded()
+            check(!button.isHidden && button.isEnabled, "switcher ready")
+            let center = root.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), from: button)
+            check(root.hitTest(center) === button, "switcher receives the mouse event")
+            let idle = rgba(button)
+            button.isHighlighted = true
+            check(!idle.isEmpty && rgba(button) == idle, "no white background when pressed")
+            button.isHighlighted = false
+            button.performClick(nil)
+        } else { check(false, "App Switcher button not mounted") }
+        check(mock.ops == ["path"] && mock.messages.first?["edge"] as? Int == 3, "switcher sends one bottom edge swipe")
+        if let steps = mock.messages.first?["points"] as? [[Double]], let last = steps.last {
+            check(steps.count > 20 && steps[0][1] == 1 && abs(last[1] - 0.56) < 0.001, "swipe begins at bottom")
+            let still = steps.suffix(7)
+            check(still.allSatisfy { abs($0[1] - 0.56) < 0.001 } && last[2] - (still.first?[2] ?? last[2]) >= 0.4,
+                  "switcher hold survives path processing")
+        } else { check(false, "no app switcher gesture") }
+        for (orientation, edge) in [("rot0", 3), ("rot90", 4), ("rot180", 1), ("rot270", 2)] {
+            let raw = NativeControl.panelEdge(3, rotation: orientation)
+            let event = IndigoHID.event(.down, x: 0.5, y: 1, edge: raw)
+            check(event["payload"]?["edge"]?.uint == UInt64(edge), "correct physical lower edge in \(orientation)")
+        }
+        mock.reset()
+        remote.openAppSwitcher(hasHomeButton: true)
+        check(mock.ops == ["doubleHome"], "physical Home double press")
+        mock.reset()
+        var answers: [String] = []
+        remote.screenGeometryChanged { answers.append($0 ?? "nil") }
+        remote.screenGeometryChanged { answers.append($0 ?? "nil") }
+        for kind in mock.requests.filter({ $0.hasPrefix("display/") }) { mock.onReply?(kind, 1, ["orientation": "rot90"]) }
+        check(answers == ["rot90"] && remote.orientation == "rot90", "ignore stale turn reply")
+        mock.reset()
+        phone.cancelInteractions()
+        phone.videoSize = CGSize(width: 2532, height: 1170)
+        win.setContentSize(PhoneGeometry.outerSize(for: CGSize(width: 779, height: 360)))
+        win.contentView?.layoutSubtreeIfNeeded()
+        let landscapeBar = HomeIndicator.rect(in: phone.videoRect, spec: phone.spec)
+        let point = CGPoint(x: landscapeBar.midX, y: landscapeBar.midY)
+        check(!HomeIndicator.contains(CGPoint(x: point.x, y: landscapeBar.minY - 1),
+                                      in: phone.videoRect, spec: phone.spec), "landscape content above Home")
+        phone.mouseDown(with: mouse(.leftMouseDown, point.x, point.y, 0))
+        phone.mouseUp(with: mouse(.leftMouseUp, point.x, point.y, 0.1))
+        check(mock.ops == ["button"], "Home after rotation")
+        phone.isLive = false
+        print("Checked AppKit mouse, Home, drag, long press, focus loss and rapid rotation")
+    }
+
+    static func main() {
+        _ = NSApplication.shared
+        if let icon = NSImage(contentsOfFile: "mirrorgiacay/Assets.xcassets/AppIcon.appiconset/icon_512x512.png") {
+            NSApp.applicationIconImage = icon
+        }
+        testGeometry()
+        testWiFiFrames()
+        testLaunchIntro()
+        let controller = MirrorWindowController()
+        testMenu(controller)
+        guard let window = controller.window, let phone = window.phoneHost as? MirrorView else {
+            print("FAIL   No mirror window"); exit(1)
+        }
+        window.contentView?.layoutSubtreeIfNeeded()
+        testReceiverPanel(window)
+        let root = window.contentView as! PhoneWindowRoot
+        check(all(root, PhoneBar.self).first?.isHidden == true, "toolbar hidden at launch")
+        check(all(root, PhoneSurround.self).first?.isHidden == true, "frame hidden at launch")
+        root.onPointer?(CGPoint(x: root.bounds.midX, y: root.bounds.midY))
+        check(all(root, PhoneBar.self).first?.isHidden == true, "centre hover does not reveal glass")
+        root.onPointer?(CGPoint(x: root.bounds.midX, y: phone.frame.maxY - 6))
+        let bar = all(window.contentView!, PhoneBar.self).first
+        check(bar != nil, "toolbar mounted")
+        if let bar {
+            let barFrame = bar.convert(bar.bounds, to: nil)
+            check(barFrame.minY >= phone.frame.maxY, "bar above phone")
+            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                if let button = window.standardWindowButton(kind) {
+                    let frame = button.convert(button.bounds, to: nil)
+                    check(barFrame.contains(frame) && !button.isHidden, "traffic light placement \(frame) in \(barFrame)")
+                } else { check(false, "missing window control") }
+            }
+        }
+        testChooser(controller, window, phone)
+        testTurn(window)
+        phone.showConnecting(to: "iPhone 13 Pro")
+        save(phone, name: "Connecting")
+        phone.showEmptyState(symbol: "cable.connector", title: L("Connect Your iPhone", "Kết nối iPhone"),
+                             detail: L("Unlock your iPhone and connect it to this Mac with a USB cable.",
+                                       "Mở khóa iPhone rồi kết nối với máy Mac này bằng cáp USB."),
+                             button: (L("Use Wi-Fi", "Dùng Wi-Fi"), {}), busy: true)
+        save(phone, name: "Waiting")
+        testTouch(controller, window, phone)
+        testKeyboard(controller, window, phone)
+        print("\(assertions) checks, \(failures) failures")
+        exit(failures == 0 ? 0 : 1)
+    }
+}

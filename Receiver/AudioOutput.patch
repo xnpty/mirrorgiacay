@@ -1,0 +1,61 @@
+--- a/AudioPlaybackEngine.swift
++++ b/AudioPlaybackEngine.swift
+@@ -17,6 +17,8 @@
+         /// completion callbacks do not corrupt `queuedFrames`.
+         var generation = 0
+         var gain: Float = 1
++        var reportedStart = false
++        var decodeFailures = 0
+ 
+         func discardQueuedAudio() {
+             generation += 1
+@@ -30,5 +32,6 @@
+     }
+ 
+     var onError: ((String) -> Void)?
++    var onPlaying: (() -> Void)?
+ 
+     private let engine = AVAudioEngine()
+@@ -77,7 +80,7 @@
+                 stream.player.volume = stream.gain
+                 streams[sessionID] = stream
+                 startEngineIfNeeded()
+-                stream.player.play()
++                if engine.isRunning { stream.player.play() }
+             } catch {
+                 report(error.localizedDescription)
+             }
+@@ -88,8 +91,15 @@
+         queue.async { [self] in
+             guard let stream = streams[sessionID] else { return }
+             let limit = AVAudioFramePosition(Double(stream.decoder.format.sampleRate) * Self.maximumQueuedSeconds)
+-            guard stream.queuedFrames < limit,
+-                  let buffer = stream.decoder.decode(packet) else { return }
++            guard stream.queuedFrames < limit else { return }
++            guard let buffer = stream.decoder.decode(packet) else {
++                stream.decodeFailures += 1
++                if stream.decodeFailures == 40 {
++                    report("Audio decoder failure (\(stream.decoder.lastStatus))")
++                }
++                return
++            }
++            stream.decodeFailures = 0
+             if !engine.isRunning {
+                 startEngineIfNeeded()
+                 guard engine.isRunning else { return }
+@@ -99,10 +109,14 @@
+             let frames = AVAudioFramePosition(buffer.frameLength)
+             let generation = stream.generation
+             stream.queuedFrames += frames
+-            stream.player.scheduleBuffer(buffer) { [weak self, weak stream] in
++            stream.player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self, weak stream] _ in
+                 self?.queue.async {
+                     guard let stream, stream.generation == generation else { return }
+                     stream.queuedFrames -= frames
++                    if !stream.reportedStart, stream.gain > 0, self?.isMuted == false {
++                        stream.reportedStart = true
++                        DispatchQueue.main.async { [weak self] in self?.onPlaying?() }
++                    }
+                 }
+             }
+         }

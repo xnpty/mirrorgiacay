@@ -1,0 +1,144 @@
+import Accelerate
+import CoreMedia
+import CoreVideo
+import Foundation
+
+/// Validate the actual planes, not the colour of the picture. Black, pure
+/// green, blank application screens and colour bars are all valid content.
+enum VideoColor {
+    static func isNV12(_ buffer: CVPixelBuffer) -> Bool {
+        let type = CVPixelBufferGetPixelFormatType(buffer)
+        return type == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+               type == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+    }
+
+    static func isUsable(_ buffer: CVPixelBuffer) -> Bool {
+        let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
+        guard w > 0, h > 0 else { return false }
+        guard isNV12(buffer) else { return true }
+        guard CVPixelBufferGetPlaneCount(buffer) == 2,
+              CVPixelBufferGetWidthOfPlane(buffer, 0) >= w, CVPixelBufferGetHeightOfPlane(buffer, 0) >= h,
+              CVPixelBufferGetBytesPerRowOfPlane(buffer, 0) >= w,
+              CVPixelBufferGetWidthOfPlane(buffer, 1) >= (w+1)/2,
+              CVPixelBufferGetHeightOfPlane(buffer, 1) >= (h+1)/2,
+              CVPixelBufferGetBytesPerRowOfPlane(buffer, 1) >= (w+1)/2*2,
+              CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard CVPixelBufferGetBaseAddressOfPlane(buffer, 0) != nil,
+              let uv = CVPixelBufferGetBaseAddressOfPlane(buffer, 1) else { return false }
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
+        // A cleared CbCr plane renders as green, even when the luma plane is
+        // correct. A neutral chroma pair is 128,128. No valid RGB colour
+        // produces 0,0. Ignore row padding, which the producer needn't fill.
+        let cw = (w + 1) / 2, ch = (h + 1) / 2
+        for row in 0..<5 {
+            let line = uv.advanced(by: (ch - 1) * row / 4 * stride)
+            for col in 0..<5 {
+                let x = (cw - 1) * col / 4 * 2
+                if line.loadUnaligned(fromByteOffset: x, as: UInt16.self) != 0 { return true }
+            }
+        }
+        return false
+    }
+
+    static func conversion(for buffer: CVPixelBuffer) -> vImage_YpCbCrToARGB? {
+        let full = CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        let space = CVBufferCopyAttachment(buffer, kCVImageBufferYCbCrMatrixKey, nil) as? String
+        let matrix = space == kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String
+            ? kvImage_YpCbCrToARGBMatrix_ITU_R_601_4 : kvImage_YpCbCrToARGBMatrix_ITU_R_709_2
+        var range = vImage_YpCbCrPixelRange(Yp_bias: full ? 0 : 16, CbCr_bias: 128, YpRangeMax: full ? 255 : 235,
+                                           CbCrRangeMax: full ? 255 : 240, YpMax: 255, YpMin: 0, CbCrMax: 255, CbCrMin: 0)
+        var conversion = vImage_YpCbCrToARGB()
+        guard vImageConvert_YpCbCrToARGB_GenerateConversion(matrix!, &range, &conversion,
+                      kvImage420Yp8_CbCr8, kvImageARGB8888, 0) == kvImageNoError else { return nil }
+        return conversion
+    }
+}
+
+/// The Intel display path hands AVFoundation one complete packed image, so
+/// the compositor never has to pair a new luma surface with a separate UV
+/// surface during a resolution change. Runs on the presentation queue only.
+final class RGBDisplay {
+    private var pool: CVPixelBufferPool?
+    private var format: CMVideoFormatDescription?
+    private var size = CGSize.zero
+    private var surfaces = true
+    private let limits = [kCVPixelBufferPoolAllocationThresholdKey: 6] as CFDictionary
+
+    private func allocate(_ width: Int, _ height: Int) -> CVPixelBuffer? {
+        let requestedSize = CGSize(width: width, height: height)
+        if pool == nil || requestedSize != size {
+            var options: [CFString: Any] = [kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height,
+                kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA]
+            if surfaces { options[kCVPixelBufferIOSurfacePropertiesKey] = [String: Any]() }
+            var next: CVPixelBufferPool?
+            guard CVPixelBufferPoolCreate(nil, nil, options as CFDictionary, &next) == kCVReturnSuccess,
+                  let next else { return nil }
+            pool = next
+            size = requestedSize
+            format = nil
+        }
+        guard let pool else { return nil }
+        var buffer: CVPixelBuffer?
+        let status = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool, limits, &buffer)
+        if status == kCVReturnWouldExceedAllocationThreshold { return nil }
+        if status != kCVReturnSuccess, surfaces {
+            surfaces = false
+            self.pool = nil
+            return allocate(width, height)
+        }
+        return status == kCVReturnSuccess ? buffer : nil
+    }
+
+    /// nil means keep the last good picture instead of changing formats under load.
+    func render(_ sample: CMSampleBuffer) -> CMSampleBuffer? {
+        guard let source = CMSampleBufferGetImageBuffer(sample) else { return nil }
+        guard VideoColor.isNV12(source) else { return sample }
+        let width = CVPixelBufferGetWidth(source), height = CVPixelBufferGetHeight(source)
+        let matrix = CVBufferCopyAttachment(source, kCVImageBufferYCbCrMatrixKey, nil) as? String
+        guard width.isMultiple(of: 2), height.isMultiple(of: 2),
+              matrix == nil || matrix == kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String ||
+              matrix == kCVImageBufferYCbCrMatrix_ITU_R_709_2 as String else { return sample }
+        guard let dest = allocate(width, height), convert(source, to: dest) else { return nil }
+        CVBufferRemoveAllAttachments(dest)
+        for key in [kCVImageBufferColorPrimariesKey, kCVImageBufferTransferFunctionKey,
+                    kCVImageBufferCleanApertureKey, kCVImageBufferPixelAspectRatioKey,
+                    kCVImageBufferDisplayDimensionsKey] {
+            if let value = CVBufferCopyAttachment(source, key, nil) {
+                CVBufferSetAttachment(dest, key, value, .shouldPropagate)
+            }
+        }
+        if format.map({ !CMVideoFormatDescriptionMatchesImageBuffer($0, imageBuffer: dest) }) ?? true {
+            var next: CMVideoFormatDescription?
+            guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: dest,
+                                                               formatDescriptionOut: &next) == noErr else { return nil }
+            format = next
+        }
+        guard let format else { return nil }
+        var output: CMSampleBuffer?
+        var timing = CMSampleTimingInfo(duration: CMSampleBufferGetDuration(sample),
+                                        presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(sample),
+                                        decodeTimeStamp: CMSampleBufferGetDecodeTimeStamp(sample))
+        guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: dest, formatDescription: format,
+                                                        sampleTiming: &timing, sampleBufferOut: &output) == noErr else { return nil }
+        return output
+    }
+
+    private func convert(_ source: CVPixelBuffer, to dest: CVPixelBuffer) -> Bool {
+        guard CVPixelBufferGetPlaneCount(source) == 2,
+              CVPixelBufferLockBaseAddress(source, .readOnly) == kCVReturnSuccess else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(source, .readOnly) }
+        guard CVPixelBufferLockBaseAddress(dest, []) == kCVReturnSuccess else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(dest, []) }
+        guard var conversion = VideoColor.conversion(for: source),
+              let y = CVPixelBufferGetBaseAddressOfPlane(source, 0),
+              let uv = CVPixelBufferGetBaseAddressOfPlane(source, 1),
+              let pixels = CVPixelBufferGetBaseAddress(dest) else { return false }
+        let w = UInt(CVPixelBufferGetWidth(source)), h = UInt(CVPixelBufferGetHeight(source))
+        var luma = vImage_Buffer(data: y, height: h, width: w, rowBytes: CVPixelBufferGetBytesPerRowOfPlane(source, 0))
+        var chroma = vImage_Buffer(data: uv, height: h/2, width: w/2, rowBytes: CVPixelBufferGetBytesPerRowOfPlane(source, 1))
+        var output = vImage_Buffer(data: pixels, height: h, width: w, rowBytes: CVPixelBufferGetBytesPerRow(dest))
+        let bgra: [UInt8] = [3, 2, 1, 0]
+        return vImageConvert_420Yp8_CbCr8ToARGB8888(&luma, &chroma, &output, &conversion, bgra, 255, 0) == kvImageNoError
+    }
+}

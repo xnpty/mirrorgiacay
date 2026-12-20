@@ -1,0 +1,103 @@
+--- a/httpd.c
++++ b/httpd.c
+@@ -203,9 +203,9 @@
+         }
+         MUTEX_UNLOCK(httpd->run_mutex);
+ 
+-        /* Set timeout value to 5ms */
+-        tv.tv_sec = 1;
+-        tv.tv_usec = 5000;
++        /* Wake regularly for cooperative shutdown, including idle listeners. */
++        tv.tv_sec = 0;
++        tv.tv_usec = 50000;
+ 
+         /* Get the correct nfds value and set rfds */
+         FD_ZERO(&rfds);
+@@ -469,12 +469,13 @@
+     assert(httpd);
+ 
+     MUTEX_LOCK(httpd->run_mutex);
+-    if (!httpd->running || httpd->joined) {
++    if (httpd->joined) {
+         MUTEX_UNLOCK(httpd->run_mutex);
+         return;
+     }
+     httpd->running = 0;
+-    if(httpd->thread) THREAD_CANCEL(httpd->thread);
++    /* Never cancel in select. The worker owns the connection list and must
++       run its cleanup path to stop all child decoders before join returns. */
+     MUTEX_UNLOCK(httpd->run_mutex);
+ 
+     THREAD_JOIN(httpd->thread);
+--- a/raop.c
++++ b/raop.c
+@@ -403,9 +403,6 @@
+         conn->raop->callbacks.conn_destroy(conn->raop->callbacks.cls, &conn->conn);
+     }
+ 
+-    if (conn->raop_ntp) {
+-        raop_ntp_destroy(conn->raop_ntp);
+-    }
+     if (conn->raop_rtp) {
+         /* This is done in case TEARDOWN was not called */
+         raop_rtp_destroy(conn->raop_rtp);
+@@ -415,6 +412,10 @@
+         raop_rtp_mirror_destroy(conn->raop_rtp_mirror);
+     }
+     
++    /* Both RTP threads may still read the session clock. */
++    if (conn->raop_ntp) {
++        raop_ntp_destroy(conn->raop_ntp);
++    }
+     if (conn->raop->callbacks.video_flush) {
+         conn->raop->callbacks.video_flush(conn->raop->callbacks.cls, &conn->conn);
+     }
+--- a/raop_rtp_mirror.c
++++ b/raop_rtp_mirror.c
+@@ -685,20 +685,20 @@
+     /* Check that we are running and thread is not
+      * joined (should never be while still running) */
+     MUTEX_LOCK(raop_rtp_mirror->run_mutex);
+-    if (!raop_rtp_mirror->running || raop_rtp_mirror->joined) {
++    if (raop_rtp_mirror->joined) {
+         MUTEX_UNLOCK(raop_rtp_mirror->run_mutex);
+         return;
+     }
+     raop_rtp_mirror->running = 0;
+     MUTEX_UNLOCK(raop_rtp_mirror->run_mutex);
++
++    /* Join the thread */
++    THREAD_JOIN(raop_rtp_mirror->thread_mirror);
+ 
+     if (raop_rtp_mirror->mirror_data_sock != -1) {
+         closesocket(raop_rtp_mirror->mirror_data_sock);
+         raop_rtp_mirror->mirror_data_sock = -1;
+     }
+-
+-    /* Join the thread */
+-    THREAD_JOIN(raop_rtp_mirror->thread_mirror);
+ 
+     /* Mark thread as joined */
+     MUTEX_LOCK(raop_rtp_mirror->run_mutex);
+--- a/raop_ntp.c
++++ b/raop_ntp.c
+@@ -432,7 +432,7 @@
+     /* Check that we are running and thread is not
+      * joined (should never be while still running) */
+     MUTEX_LOCK(raop_ntp->run_mutex);
+-    if (!raop_ntp->running || raop_ntp->joined) {
++    if (raop_ntp->joined) {
+         MUTEX_UNLOCK(raop_ntp->run_mutex);
+         return;
+     }
+--- a/raop_rtp.c
++++ b/raop_rtp.c
+@@ -677,7 +677,7 @@
+     /* Check that we are running and thread is not
+      * joined (should never be while still running) */
+     MUTEX_LOCK(raop_rtp->run_mutex);
+-    if (!raop_rtp->running || raop_rtp->joined) {
++    if (raop_rtp->joined) {
+         MUTEX_UNLOCK(raop_rtp->run_mutex);
+         return;
+     }
