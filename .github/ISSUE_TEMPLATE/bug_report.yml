@@ -10,7 +10,7 @@ body:
     id: version
     attributes:
       label: Phiên bản
-      placeholder: mirrorgiacay 2.0.0, macOS 26, Intel, iOS 26
+      placeholder: mirrorgiacay 1.0.0, macOS 26, Intel, iOS 26
     validations:
       required: true
   - type: dropdown

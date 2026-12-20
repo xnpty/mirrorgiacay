@@ -90,7 +90,7 @@ for cpu in x86_64 arm64; do
         case "$relative" in
             dnssd.c|httpd.c|raop.c|raop_rtp.c|raop_rtp_mirror.c|raop_ntp.c) src="$out/$relative" ;;
         esac
-        if [[ ! -f "$object" || "$src" -nt "$object" || "$0" -nt "$object" ]]; then
+        if [[ ! -f "$object" || "$src" -nt "$object" || "$0" -nt "$object" || "$library" -nt "$object" ]]; then
             clang $common -DOPENSSL_API_COMPAT=0x10101000L -fno-strict-aliasing -Wno-deprecated-declarations \
                 -Wno-format -c "$src" -o "$object"
         fi

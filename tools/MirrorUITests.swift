@@ -97,6 +97,8 @@ private enum MirrorUITests {
         let delegate = AppDelegate()
         let main = delegate.buildMenu(for: controller)
         check(main.items.first?.title == "mirrorgiacay", "app menu name")
+        let about = main.items.first?.submenu?.items.first
+        check(about?.action == #selector(AppDelegate.showAbout) && about?.target === delegate, "About menu")
         let project = "xnpty/mirrorgiacay"
         check(MirrorWindowController.repoPage.absoluteString == "https://github.com/\(project)", "source link")
         check(UpdateChecker.latestReleaseAPI.absoluteString == "https://api.github.com/repos/\(project)/releases/latest", "update link")
@@ -692,11 +694,42 @@ private enum MirrorUITests {
         print("Checked AppKit mouse, Home, drag, long press, focus loss and rapid rotation")
     }
 
+    static func testAbout() {
+        let suite = "local.mirrorgiacay.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let about = AboutWindow(preferences: defaults)
+        guard let view = about.window?.contentView,
+              let languages = all(view, NSSegmentedControl.self).first else {
+            check(false, "About language selector")
+            return
+        }
+        check(languages.selectedSegment == 0 && about.window?.title == "About mirrorgiacay", "About defaults to English")
+        check(about.guideURL == MirrorWindowController.repoPage, "English guide URL")
+        let fields = all(view, NSTextField.self)
+        check(fields.contains { $0.stringValue == "Copyright © 2026 xnpty" }, "primary attribution")
+        check(fields.contains { $0.stringValue.hasPrefix("Mirror and control") }, "English description")
+        save(view, name: "About-EN")
+        languages.selectedSegment = 1
+        languages.sendAction(languages.action, to: languages.target)
+        check(about.window?.title == "Giới thiệu mirrorgiacay", "Vietnamese About title")
+        check(fields.contains { $0.stringValue.hasPrefix("Phản chiếu và điều khiển") }, "Vietnamese description")
+        check(about.guideURL.path.hasSuffix("/blob/main/README.vi.md"), "Vietnamese guide URL")
+        check(all(view, NSButton.self).contains { $0.title == "Hướng dẫn" }, "Vietnamese guide button")
+        check(AboutWindow(preferences: defaults).window?.title == "Giới thiệu mirrorgiacay", "About language persists")
+        save(view, name: "About-VI")
+        languages.selectedSegment = 0
+        languages.sendAction(languages.action, to: languages.target)
+        check(about.guideURL == MirrorWindowController.repoPage, "switch back to English")
+        print("Checked English and Vietnamese About, attribution, links and language preference")
+    }
+
     static func main() {
         _ = NSApplication.shared
         if let icon = NSImage(contentsOfFile: "mirrorgiacay/Assets.xcassets/AppIcon.appiconset/icon_512x512.png") {
             NSApp.applicationIconImage = icon
         }
+        testAbout()
         testGeometry()
         testWiFiFrames()
         testLaunchIntro()

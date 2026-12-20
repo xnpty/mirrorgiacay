@@ -10,6 +10,7 @@ import CoreVideo
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowController: MirrorWindowController!
     private var launchIntro: LaunchIntroController?
+    private lazy var aboutWindow = AboutWindow()
     private var onboarding: OnboardingWindowController?
 
     static func main() {
@@ -99,6 +100,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    @objc func showAbout() { aboutWindow.showWindow(nil) }
+
     @objc func checkForUpdates() { UpdateChecker.checkNow() }
 
     /// Open a new feedback form.
@@ -168,7 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let down = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
 
         submenu("mirrorgiacay", [
-            item(L("About mirrorgiacay", "Giới thiệu mirrorgiacay"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item(L("About mirrorgiacay", "Giới thiệu mirrorgiacay"), #selector(showAbout), target: self),
             item(L("Check for Updates…", "Kiểm tra cập nhật…"), #selector(checkForUpdates), target: self),
             .separator(),
             item(L("Hide mirrorgiacay", "Ẩn mirrorgiacay"), #selector(NSApplication.hide(_:)), "h"),

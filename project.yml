@@ -42,8 +42,8 @@ targets:
       base:
         PRODUCT_NAME: mirrorgiacay
         PRODUCT_BUNDLE_IDENTIFIER: local.mirrorgiacay.app
-        MARKETING_VERSION: "2.0.0"
-        CURRENT_PROJECT_VERSION: "20"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "21"
         ARCHS: "$(ARCHS_STANDARD)"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS: mirrorgiacay/mirrorgiacay.entitlements

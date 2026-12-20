@@ -6,21 +6,38 @@
 
 <h1 align="center">mirrorgiacay</h1>
 
+<p align="center"><strong>English</strong> · <a href="README.vi.md">Tiếng Việt</a></p>
+
 <p align="center">
-  Xem và điều khiển iPhone ngay trên Mac qua Wi-Fi hoặc USB.<br>
+  Mirror and control your iPhone from your Mac over Wi-Fi or USB.<br>
   <b>macOS 13+</b> · Intel <code>x86_64</code> · Apple silicon <code>arm64</code>
 </p>
 
-## Dùng mirrorgiacay
+<p align="center">
+  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v1.0.0/mirrorgiacay-1.0.0.dmg">Download mirrorgiacay 1.0.0 for Mac</a></strong>
+  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v1.0.0">Release notes</a>
+</p>
 
-- **Xem video có tiếng trên Mac.** Qua Wi-Fi, chọn AirPlay để nhận hình H.264 và âm thanh. Trên Intel, CPU giải mã video với cạnh dài tối đa 1920 pixel tùy nguồn phát.
-- **Chạm và gõ.** Bấm để chạm, kéo để vuốt, giữ để nhấn lâu. Bàn phím Mac hỗ trợ nhập văn bản và soạn tiếng Việt.
-- **Xoay theo iPhone.** Cửa sổ chuyển giữa chiều ngang và chiều dọc. Rê chuột lên mép trên để hiện các nút điều khiển bên ngoài hình.
-- **Chỉnh độ nét.** Mở **Xem → Độ nét** để chọn mức phù hợp. Khi một khung hình lỗi, ứng dụng giữ khung hình hoàn chỉnh gần nhất trong lúc chờ dữ liệu mới.
+## About
 
-## Cài đặt từ mã nguồn
+- **Watch and listen on your Mac.** AirPlay carries H.264 video and audio over Wi-Fi. On Intel, the CPU decodes video at up to 1920 pixels on the long edge, depending on the source.
+- **Click, swipe and type.** Click to tap, drag to swipe, or hold for a long press. Type with your Mac keyboard or compose text with accents and emoji.
+- **Rotate with your iPhone.** The window turns between portrait and landscape. Move the pointer to the top edge to reveal the controls outside the picture.
+- **Choose the sharpness.** Adjust the picture under **View → Sharpness**. If a frame is damaged, the last complete frame stays visible until playback resumes.
 
-Máy cần bộ công cụ phát triển đầy đủ của Apple cho macOS, có `xcodebuild`, `swiftc`, cùng với `nasm`. Lần đầu biên dịch cần Internet để tải các thư viện.
+## Install from the DMG
+
+1. Download **mirrorgiacay-1.0.0.dmg** from the link above and open it.
+2. Drag **mirrorgiacay** into **Applications**.
+3. Close the installer window, eject the disk image and open **mirrorgiacay** from Applications.
+
+Version 1.0.0 is signed with an Apple Development certificate and has not been notarized by Apple. macOS may show a warning or block the app. You can compare the file’s SHA-256 checksum with the release notes before installing.
+
+**mirrorgiacay → About mirrorgiacay** opens in English by default. Select **Tiếng Việt** there to see the Vietnamese description and open the Vietnamese guide. The window remembers your choice.
+
+## Build from source
+
+Install the full macOS development tools with `xcodebuild` and `swiftc`, plus `nasm`. The first build downloads the required libraries.
 
 ```sh
 git clone https://github.com/xnpty/mirrorgiacay.git
@@ -29,52 +46,52 @@ cd mirrorgiacay
 open ~/Applications/mirrorgiacay.app
 ```
 
-Ứng dụng được ký cục bộ. Nếu đã có bản cài cùng mã định danh, script chuyển bản đó vào `build/Previous.noindex/` trước khi thay thế. Chạy `./scripts/build-native.sh` để chỉ biên dịch.
+Source builds use a local signature. If an app with the same bundle identifier is already installed in this location, the script backs it up under `build/Previous.noindex/`. Run `./scripts/build-native.sh` to build without installing.
 
-## Kết nối
+## Connect
 
 ### Wi-Fi
 
-1. Mở khóa iPhone và kết nối hai thiết bị vào cùng mạng Wi-Fi.
-2. Chọn **Bật AirPlay** hoặc nhấn **⌘5** trên Mac. Cho phép truy cập mạng cục bộ khi macOS hỏi.
-3. Trên iPhone, mở **Trung tâm điều khiển → Phản chiếu màn hình** rồi chọn tên **mirrorgiacay-…** trùng với tên hiển thị trên Mac. Nếu được hỏi, nhập mã hiện trên Mac vào iPhone.
+1. Unlock your iPhone and connect both devices to the same Wi-Fi network.
+2. Select **Start AirPlay** or press **⌘5** on the Mac. Allow local network access when prompted.
+3. On your iPhone, open **Control Center → Screen Mirroring**. Select the **mirrorgiacay-…** name shown on your Mac. If prompted, enter the code from the Mac on your iPhone.
 
-Để điều khiển bằng chuột và bàn phím, iPhone cần tin cậy Mac, bật chế độ nhà phát triển và cho phép kết nối Wi-Fi với Mac. Nếu chưa ghép đôi, hãy dùng USB một lần và chọn **Tin cậy**. Chế độ điều khiển trực tiếp cần iPhone đã mở khóa.
+Mouse and keyboard control require a trusted Mac, Developer Mode on the iPhone and Wi-Fi pairing. If you have never paired the devices, connect once over USB and tap **Trust**. Direct control requires the iPhone to be unlocked.
 
 ### USB
 
-Chọn **Để sau → Kết nối qua USB**, cắm cáp và mở khóa iPhone. macOS có thể yêu cầu quyền camera để nhận hình và quyền micrô để nhận âm thanh.
+Select **Not Now → Connect with USB**, plug in the cable and unlock your iPhone. macOS may request camera permission for the picture and microphone permission for audio.
 
-## Phím tắt
+## Shortcuts
 
-| Phím | Thao tác |
+| Keys | Action |
 | --- | --- |
-| ⌘1 / ⌘2 | Về màn hình chính / chuyển ứng dụng |
-| ⌘3 / ⌘4 | Tìm kiếm / mở Trung tâm điều khiển |
-| ⌘5 / ⌥⌘5 | Mở / dừng bộ thu AirPlay |
-| ⌘K | Bật hoặc tắt điều khiển |
-| ⌘T | Soạn văn bản cho iPhone |
-| ⌘R | Kết nối lại |
-| ⌘S | Lưu ảnh màn hình vào màn hình nền |
+| ⌘1 / ⌘2 | Home Screen / App Switcher |
+| ⌘3 / ⌘4 | Search / Control Center |
+| ⌘5 / ⌥⌘5 | Open / stop the AirPlay receiver |
+| ⌘K | Toggle control |
+| ⌘T | Compose text for your iPhone |
+| ⌘R | Reconnect |
+| ⌘S | Save a screenshot to the desktop |
 
-Nếu iOS chưa hỗ trợ gõ trực tiếp, nhấn **⌘T**, soạn văn bản rồi nhấn **⌘Return** để chép sang iPhone. Nhấn giữ ô nhập và chọn **Dán**. Thao tác này thay nội dung bảng nhớ tạm của iPhone.
+If direct typing is unavailable, press **⌘T**, enter your text and press **⌘Return**. Then press and hold the text field on your iPhone and select **Paste**. This replaces the contents of the iPhone clipboard.
 
-## Khi gặp sự cố
+## Troubleshooting
 
-- **Hình chậm hoặc thiếu tiếng qua Wi-Fi.** Nhấn **⌘5** và kiểm tra đúng tên bộ thu đã được chọn trên iPhone. Chế độ ảnh tương thích có thể chậm và không truyền âm thanh.
-- **Mất kết nối.** Bộ thu chờ ba phút nếu iPhone ngắt phiên. Chọn lại tên bộ thu trên iPhone. Sau ba phút, nhấn **⌘5** để bật lại.
-- **Không tìm thấy bộ thu.** Kiểm tra quyền **Mạng cục bộ**, quyền nhận kết nối đến và việc hai thiết bị có thể truy cập nhau trên mạng Wi-Fi.
-- **Một số video không hiện hình.** Khả năng phản chiếu còn phụ thuộc vào quyền phát của nội dung.
+- **Slow picture or no sound on Wi-Fi.** Press **⌘5** and check that your iPhone has selected the matching receiver name. Compatibility mode uses still images and carries no audio.
+- **Disconnected.** The receiver stays available for three minutes after the iPhone ends a session. Select it again on your iPhone. After three minutes, press **⌘5** to start the receiver again.
+- **Receiver missing.** Check local network permission, incoming connections and whether the network allows the devices to communicate with each other.
+- **Video missing in some apps.** Content providers may restrict screen mirroring.
 
-[Báo lỗi](https://github.com/xnpty/mirrorgiacay/issues/new?template=bug_report.yml) · [Góp ý](https://github.com/xnpty/mirrorgiacay/issues/new?template=feedback.yml)
+[Report a problem](https://github.com/xnpty/mirrorgiacay/issues/new?template=bug_report.yml) · [Send feedback](https://github.com/xnpty/mirrorgiacay/issues/new?template=feedback.yml)
 
-## Kiểm tra và giấy phép
+## Tests and licenses
 
-Sau khi cài đặt, chạy các lệnh sau để kiểm tra xử lý video, giao diện, xoay, thao tác và phục hồi kết nối bằng dữ liệu mô phỏng.
+After building and installing from source, run these commands from the project directory to test rendering, gestures, rotation and connection recovery with simulated data.
 
 ```sh
 ~/Applications/mirrorgiacay.app/Contents/MacOS/mirrorgiacay --diagnostics
 ./tools/test-native-ui.sh
 ```
 
-Xem [bản quyền](COPYRIGHT), [giấy phép GPL-3.0](LICENSE), [thông báo MIT](LICENSES/MIT.txt) và [nguồn các thành phần](LICENSES/NOTICE.md).
+See [copyright](COPYRIGHT), the [GPL-3.0 license](LICENSE), the [MIT notice](LICENSES/MIT.txt) and [component sources](LICENSES/NOTICE.md).
