@@ -37,7 +37,12 @@ struct NativeError: LocalizedError, CustomStringConvertible {
 final class SocketStream: ByteStream {
     let fd: Int32
     private var closed = false
-    init(fd: Int32) { self.fd = fd }
+    init(fd: Int32) {
+        self.fd = fd
+        // The reader's timer cannot wake a blocked USB or Wi-Fi write.
+        var timeout = timeval(tv_sec: 15, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    }
     deinit { close() }
 
     func read(max: Int) throws -> Data {
@@ -134,11 +139,12 @@ final class TLSStream: ByteStream {
 
     /// Makes reads give up after `seconds` rather than waiting forever, so a request on this stream can't hang if the
     /// iPhone stops answering. Mirrors `SocketStream.setReadTimeout`; here it bounds the poll wait on would-block.
-    func setReadTimeout(_ seconds: Int) { readTimeoutMs = Int32(seconds * 1000) }
+    func setReadTimeout(_ seconds: Int) { readTimeoutMs = seconds > 0 ? Int32(seconds * 1000) : -1 }
 
     func write(_ data: Data) throws {
         lock.lock(); defer { lock.unlock() }
         var offset = 0
+        var lastProgress = ProcessInfo.processInfo.systemUptime
         while offset < data.count {
             var processed = 0
             let status = data.withUnsafeBytes { raw in
@@ -146,6 +152,14 @@ final class TLSStream: ByteStream {
             }
             offset += processed
             if status != errSecSuccess && status != errSSLWouldBlock { throw NativeError("TLS write failed (\(status))") }
+            if processed > 0 {
+                lastProgress = ProcessInfo.processInfo.systemUptime
+            } else {
+                guard status == errSSLWouldBlock, ProcessInfo.processInfo.systemUptime - lastProgress < 15 else {
+                    throw NativeError("the iPhone stopped responding during a TLS write")
+                }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
         }
     }
 

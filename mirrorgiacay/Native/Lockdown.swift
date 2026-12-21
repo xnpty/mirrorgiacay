@@ -40,7 +40,10 @@ final class Lockdown {
         self.pairRecord = try pairRecord ?? USBMux.readPairRecord(udid: udid)
         let socket = SocketStream(fd: try link.connect(port: Self.port))
         stream = socket
-        if link.isWiFi { socket.setReadTimeout(8) }   // a phone that went away must not hang a read forever
+        // Request/reply traffic has a deadline even when usbmuxd keeps a
+        // disconnected USB port open. Streaming services use separate sockets.
+        let requestTimeout = link.isWiFi ? 8 : 12
+        socket.setReadTimeout(requestTimeout)
         let type = try request(["Request": "QueryType"])
         guard type["Type"] as? String == "com.apple.mobile.lockdown" else { throw NativeError("lockdown: unexpected service") }
         // Over USB lockdown names the device before a session starts; over Wi-Fi only after (a different phone
@@ -63,7 +66,9 @@ final class Lockdown {
         let session = try request(["Request": "StartSession", "HostID": hostID, "SystemBUID": buid])
         if let error = session["Error"] as? String { throw NativeError("lockdown: \(error) (unlock the iPhone and tap Trust)") }
         if session["EnableSessionSSL"] as? Bool == true {
-            stream = try TLSStream(socket: socket, certificatePEM: try pem("HostCertificate"), privateKeyPEM: try pem("HostPrivateKey"))
+            let sessionStream = try TLSStream(socket: socket, certificatePEM: try pem("HostCertificate"), privateKeyPEM: try pem("HostPrivateKey"))
+            sessionStream.setReadTimeout(requestTimeout)
+            stream = sessionStream
         }
         if checkAfterSession {
             guard let found = try value(key: "UniqueDeviceID") as? String,

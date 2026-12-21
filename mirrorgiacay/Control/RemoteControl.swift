@@ -83,8 +83,10 @@ final class RemoteControl {
     /// Cleared when the engine changes (see `use(_:)`), since a different engine may support the gesture.
     private var reportedUnavailable: Set<GestureUnavailable> = []
 
+    private var preparationStatus: String?
     private(set) var state: State = .off {
         didSet {
+            if state != .connecting { preparationStatus = nil }
             if !state.isReady { textSession = UUID() }
             if state != oldValue { Log.info("control: \(state)"); onStateChange?(state) }
         }
@@ -300,6 +302,7 @@ final class RemoteControl {
         guard !helperStarting else { return }
         if setupRunning, Engine.current == .python { return }
         helperStarting = true
+        preparationStatus = nil
         state = .connecting
         let startedIn = generation
         var candidates: [ControlBackend] = wireless.map { [NativeControl(sharedDevice: $0)] }
@@ -311,7 +314,8 @@ final class RemoteControl {
                 self.helperReplied(kind: kind, ms: ms, reply: reply)
             }
             (helper as? NativeControl)?.onStatus = { [weak self] text in
-                guard let self, self.generation == startedIn else { return }
+                guard let self, self.generation == startedIn, self.state == .connecting else { return }
+                self.preparationStatus = text
                 self.onToast?(text)
             }
             helper.onExit = { [weak self, weak helper] reason in
@@ -395,6 +399,9 @@ final class RemoteControl {
         let s = raw.lowercased()
         if s.contains("developer mode") { return "turn on Developer Mode on the iPhone (Settings > Privacy & Security)" }
         if s.contains("locked") || s.contains("passcode") { return "unlock the iPhone" }
+        if s.contains("stopped responding") || s.contains("didn't confirm loading") {
+            return "keep the iPhone unlocked and connected while control retries"
+        }
         if s.contains("not installed") { return raw }
         if s.contains("no device") || s.contains("connectionfailed") || s.contains("not found") { return "the iPhone isn't reachable over USB; replug the cable" }
         return raw.count > 140 ? String(raw.prefix(140)) + "…" : raw
@@ -618,7 +625,7 @@ final class RemoteControl {
         case .off: onToast?("View Only. Press ⌘K to enable control.")
         case .noPhone: onToast?(wirelessOnly ? "Checking the paired iPhone on Wi-Fi…" : "Unlock the connected iPhone and tap Trust.")
         case .helperNotRunning(let why): onToast?("Control isn't running: \(why)")
-        case .connecting: onToast?("Still connecting to the iPhone…")
+        case .connecting: onToast?(preparationStatus ?? "Connecting iPhone controls…")
         case .failed(let message): onToast?("Control problem: \(message)")
         case .ready: break
         }

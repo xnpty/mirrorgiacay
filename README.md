@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v3.6/MirrorGiaCay-3.6.dmg">Download MirrorGiaCay 3.6 (24) for Mac</a></strong>
-  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v3.6">Release notes</a>
+  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v3.7/MirrorGiaCay-3.7.dmg">Download MirrorGiaCay 3.7 (25) for Mac</a></strong>
+  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v3.7">Release notes</a>
 </p>
 
 ## About
@@ -27,11 +27,11 @@
 
 ## Install from the DMG
 
-1. Download **MirrorGiaCay-3.6.dmg** from the link above and open it.
-2. Drag **MirrorGiaCay** into **Applications**.
+1. Download **MirrorGiaCay-3.7.dmg** from the link above and open it.
+2. Quit any running copy of **MirrorGiaCay**. Drag the new app into **Applications** and choose **Replace** if prompted.
 3. Close the installer window, eject the disk image and open **MirrorGiaCay** from Applications.
 
-Version 3.6 is signed with an Apple Development certificate and has not been notarized by Apple. macOS may show a warning or block the app. You can compare the file’s SHA-256 checksum with the release notes before installing.
+Version 3.7 (25) is signed with an Apple Development certificate and has not been notarized by Apple. macOS may show a warning or block the app. You can compare the file’s SHA-256 checksum with the release notes before installing.
 
 **MirrorGiaCay → About MirrorGiaCay** opens in English by default. Select **Tiếng Việt** there to see the Vietnamese description and open the Vietnamese guide. The window remembers your choice.
 
@@ -62,7 +62,7 @@ Source builds use a local signature. If an app with the same bundle identifier i
 
 1. Connect only the iPhone you want to control, unlock it and tap **Trust** if asked. Confirm on the Mac too.
 2. In MirrorGiaCay, choose **Device → Connect over Wi-Fi**. If you are already mirroring, press **⌘K** to open the control panel. Click **Turn On Wi-Fi** if prompted. You can also enable **Show this iPhone when on Wi-Fi** in the phone’s sync settings on the Mac and click **Apply**.
-3. Keep the cable connected until control is ready. Unplug it and try scrolling from the Mac.
+3. Keep your iPhone unlocked and connected. If MirrorGiaCay sends developer tools, wait for the iPhone to confirm setup after the transfer reaches 100%. Try scrolling from the Mac before you unplug the cable.
 
 **Next time**, unlock the paired iPhone and connect it to the same Wi-Fi network as this Mac. You can control it without plugging it in. Repeat the setup for each new iPhone or Mac.
 
@@ -73,6 +73,8 @@ The Mac may need internet access to prepare the developer tools for each iPhone.
 ### USB
 
 Select **Not Now → Connect with USB**, plug in the cable and unlock your iPhone. macOS may request camera permission for the picture and microphone permission for audio.
+
+If USB video arrives with damaged color data, MirrorGiaCay keeps the last good frame. After repeated bad or missing frames, it reopens the video output while keeping the audio and control connections in place. If the picture stays frozen, press **⌘R** to reconnect.
 
 ## Shortcuts
 

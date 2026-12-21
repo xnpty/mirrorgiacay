@@ -126,7 +126,9 @@ final class NativeControl: ControlBackend {
 
     func start(udid: String?) async throws {
         let started = CACurrentMediaTime()
-        try await Task.detached(priority: .userInitiated) { [self] in try self.connect(udid: udid) }.value
+        let worker = Task.detached(priority: .userInitiated) { [self] in try self.connect(udid: udid) }
+        try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+        try Task.checkCancellation()
         Log.info(String(format: "native control ready in %.2fs (%@)", CACurrentMediaTime() - started, orientation))
         isRunning = true
         // On quit, stop the keyboard's screen stream before the process goes (a stream left running keeps the iPhone
@@ -136,6 +138,7 @@ final class NativeControl: ControlBackend {
     }
 
     private func connect(udid: String?) throws {
+        try Task.checkCancellation()
         if let shared = sharedDevice {
             guard !shared.tunnel.isClosed else { throw NativeError("the Wi-Fi connection closed") }
             guard shared.has(IndigoHID.serviceName) else {
@@ -159,7 +162,7 @@ final class NativeControl: ControlBackend {
             // The developer disk image isn't loaded: the first time, after an iOS update, or (iOS 17–26) after a restart.
             Log.info("native control: the developer disk image isn't loaded; loading it")
             let started = CACurrentMediaTime()
-            try DeveloperImage.mount(device) { [weak self] text in
+            try DeveloperImage.mount(device, cancelled: { Task.isCancelled }) { [weak self] text in
                 Log.info("native control: \(text)")
                 DispatchQueue.main.async { self?.onStatus?(text) }
             }
@@ -167,6 +170,7 @@ final class NativeControl: ControlBackend {
             device.close()
             // Its services are listed only to a new discovery handshake, and can take a moment to start.
             for attempt in 1...5 {
+                try Task.checkCancellation()
                 device = try NativeDevice(udid: udid, revealDeveloperMode: true)
                 if device.has(IndigoHID.serviceName) { break }
                 device.close()
@@ -176,6 +180,7 @@ final class NativeControl: ControlBackend {
                 Thread.sleep(forTimeInterval: 1)
             }
         }
+        try Task.checkCancellation()
         if device.canStreamKeyboard { VirtualKeyboard.stopLeftoverStream(device) }
         let hid = try IndigoHID(device: device)
         let orientation = (try? CoreDevice.orientation(device)) ?? "rot0"

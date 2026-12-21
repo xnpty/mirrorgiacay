@@ -243,7 +243,7 @@ extension Lockdown {
     /// iOS hides the Developer Mode switch until a developer tool asks for it; this makes it appear in
     /// Settings > Privacy & Security. It does not turn Developer Mode on.
     func revealDeveloperModeSwitch() throws {
-        let service = try connect(try startService("com.apple.amfi.lockdown"))
+        let service = try connect(try startService("com.apple.amfi.lockdown"), readTimeout: 8)
         defer { service.close() }
         try Lockdown.sendPlist(["action": 0], on: service)
         _ = try? Lockdown.receivePlist(from: service)

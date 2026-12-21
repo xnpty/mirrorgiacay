@@ -96,6 +96,29 @@ enum VideoDetailTests {
             }
         }
         print("PASS   Genuine green content accepted, cleared horizontal, vertical and central regions rejected")
+        var errors = [String]()
+        for source in [portrait, landscape, make(160, 80, full: true)] {
+            let buffer = CMSampleBufferGetImageBuffer(source)!
+            for value: UInt8 in [1, 8, 16, 19] {
+                fill(source, 32, value, value)
+                if VideoColor.isUsable(buffer, usb: true) { errors.append("clipped \(value)") }
+            }
+            for (cb, cr): (UInt8, UInt8) in [(30, 12), (42, 26), (54, 0), (0, 100), (128, 128)] {
+                fill(source, 183, cb, cr)
+                if !VideoColor.isUsable(buffer, usb: true) { errors.append("colour \(cb) \(cr)") }
+            }
+            for line in [0, 1, CVPixelBufferGetHeightOfPlane(buffer, 1) - 1] {
+                fill(source, 92, 128, 128)
+                CVPixelBufferLockBaseAddress(buffer, [])
+                let uv = CVPixelBufferGetBaseAddressOfPlane(buffer, 1)!
+                let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
+                memset(uv + line * stride, 0, CVPixelBufferGetWidth(buffer))
+                CVPixelBufferUnlockBaseAddress(buffer, [])
+                if VideoColor.isUsable(buffer, usb: true) { errors.append("missing UV row \(line)") }
+            }
+        }
+        if !errors.isEmpty { print("FAIL   \(errors.count) USB errors \(errors.prefix(6))"); exit(1) }
+        print("PASS   Clipped chroma and thin damaged rows rejected, highly saturated frames preserved")
         let cases: [(UInt8, UInt8, UInt8, [Int])] = [
             (16,128,128,[0,0,0,255]), (235,128,128,[255,255,255,255]),
             (173,42,26,[0,255,0,255]), (63,102,240,[0,0,255,255]), (32,240,118,[255,0,0,255])
@@ -126,7 +149,43 @@ enum VideoDetailTests {
         print("PASS   Intel BGRA, 1,100 correct colour frames, 100 corrupted frames skipped, 109 turns")
     }
 
+    static func testUSBFormats() {
+        for type in [kCVPixelFormatType_32BGRA, kCVPixelFormatType_422YpCbCr8] {
+            for (width, height) in [(122, 264), (264, 122)] {
+                var image: CVPixelBuffer?
+                precondition(CVPixelBufferCreate(nil, width, height, type, nil, &image) == kCVReturnSuccess)
+                guard let image else { preconditionFailure("no packed buffer") }
+                let bgra = type == kCVPixelFormatType_32BGRA
+                func fill(_ pixel: UInt32) {
+                    precondition(CVPixelBufferLockBaseAddress(image, []) == kCVReturnSuccess)
+                    defer { CVPixelBufferUnlockBaseAddress(image, []) }
+                    let stride = CVPixelBufferGetBytesPerRow(image)
+                    let base = CVPixelBufferGetBaseAddress(image)!
+                    for y in 0..<height {
+                        let row = base + y * stride
+                        memset(row, 0xff, stride)
+                        for x in 0..<(bgra ? width : width/2) {
+                            row.storeBytes(of: pixel, toByteOffset: x * 4, as: UInt32.self)
+                        }
+                    }
+                }
+                fill(0)
+                precondition(!VideoColor.isUsable(image, usb: true), "padding cannot mask a cleared surface")
+                if !bgra {
+                    fill(0xE010_5010)
+                    precondition(!VideoColor.isUsable(image, usb: true), "clipped packed chroma")
+                }
+                fill(bgra ? 0xFF00_0000 : 0x1080_1080)
+                precondition(VideoColor.isUsable(image, usb: true), "valid black content")
+                fill(bgra ? 0xFF00_FF00 : 0xAD1A_AD2A)
+                precondition(VideoColor.isUsable(image, usb: true), "valid green content")
+            }
+        }
+        print("PASS   USB BGRA and 2vuy fallback, padding, opaque black, green, cleared surfaces and rotation")
+    }
+
     static func main() {
+        testUSBFormats()
         testPlayback()
         let detail = VideoDetail()
         let nearFlat = make(64, 64)

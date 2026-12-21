@@ -54,6 +54,9 @@ swiftc $opts -O -parse-as-library tools/VideoDetailTests.swift mirrorgiacay/{Vid
 swiftc $opts $air -D MIRRORGIACAY_UI_TESTS -parse-as-library tools/MirrorUITests.swift \
     mirrorgiacay/*.swift mirrorgiacay/{Control,Native,Wireless}/*.swift -o "$dir/ui"
 "$dir/ui"
+swiftc $opts -O -parse-as-library tools/ControlTransferTests.swift mirrorgiacay/{Native,Control}/*.swift \
+    mirrorgiacay/Wireless/{Heartbeat,WiFiFinder}.swift -o "$dir/transfer"
+"$dir/transfer"
 swiftc $opts -O tools/nativetouch/main.swift mirrorgiacay/{Native,Control}/*.swift \
     mirrorgiacay/Wireless/{Heartbeat,WiFiFinder}.swift -o "$dir/native"
 "$dir/native" selftest

@@ -211,6 +211,10 @@ final class WirelessSession {
     /// identifiers or the signing server's raw diagnostic payload.
     static func setupFailure(_ text: String) -> String? {
         let reason = text.lowercased()
+        if reason.contains("stopped responding") || reason.contains("didn't confirm loading") {
+            return L("The iPhone stopped responding during setup. Keep it unlocked and try USB to finish preparing control.",
+                     "iPhone ngừng phản hồi khi thiết lập. Giữ iPhone mở khóa và thử dùng USB để hoàn tất thiết lập điều khiển.")
+        }
         if reason.contains("signing server") {
             return L("Apple couldn’t confirm the developer tools for this iPhone. Check the Mac’s internet connection and try again.",
                      "Apple chưa xác nhận được bộ công cụ cho iPhone này. Kiểm tra kết nối Internet của máy Mac rồi thử lại.")
@@ -256,7 +260,7 @@ final class WirelessSession {
             // The developer disk image isn't loaded (the phone restarted): load it over Wi-Fi.
             Log.info("Wi-Fi: the developer disk image isn't loaded; loading it")
             do {
-                try DeveloperImage.mount(device) { [weak self] text in
+                try DeveloperImage.mount(device, cancelled: { !self.current(generation) }) { [weak self] text in
                     Log.info("Wi-Fi: \(text)")
                     DispatchQueue.main.async {
                         guard let self, self.current(generation) else { return }

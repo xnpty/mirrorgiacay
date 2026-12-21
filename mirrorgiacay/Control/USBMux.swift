@@ -125,6 +125,7 @@ enum USBMux {
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         var timeout = timeval(tv_sec: 5, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         return fd
     }
 
@@ -162,7 +163,12 @@ enum USBMux {
             var offset = 0
             while offset < raw.count {
                 let n = Darwin.write(fd, raw.baseAddress!.advanced(by: offset), raw.count - offset)
-                if n < 0 { if errno == EINTR { continue }; throw MuxError.socket("write: \(String(cString: strerror(errno)))") }
+                if n < 0 && errno == EINTR { continue }
+                if n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    throw MuxError.socket("the iPhone stopped responding during upload")
+                }
+                if n < 0 { throw MuxError.socket("write: \(String(cString: strerror(errno)))") }
+                if n == 0 { throw MuxError.socket("the connection closed") }
                 offset += n
             }
         }

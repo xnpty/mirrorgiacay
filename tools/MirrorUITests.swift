@@ -109,6 +109,8 @@ private enum MirrorUITests {
               !UpdateChecker.isNewer("v2.3.4", than: "2.3.4"), "release update and equal-tag comparison")
         check(UpdateChecker.isNewer("v3.6", than: "2.3.4") && !UpdateChecker.isNewer("v3.6.0", than: "3.6"),
               "two-component release tag updates an older version exactly once")
+        check(UpdateChecker.isNewer("v3.7", than: "3.6") && !UpdateChecker.isNewer("v3.7", than: "3.7"),
+              "3.6 recognizes the 3.7 update without prompting 3.7 users again")
         let edit = main.item(withTitle: L("Edit", "Sửa"))?.submenu
         let compose = edit?.items.first { $0.action == #selector(MirrorWindowController.composeText) }
         check(compose?.keyEquivalent == "t" && compose?.isHidden == true && compose?.target === controller,
@@ -1053,8 +1055,37 @@ private enum MirrorUITests {
         print("Checked English and Vietnamese About, attribution, links and language preference")
     }
 
+    static func testUSBRecovery() {
+        var health = USBVideoHealth()
+        for _ in 0..<80 {
+            if health.missed(damaged: true, now: 0) {
+                check(false, "isolated corruption must not reset USB")
+            }
+            health.received()
+        }
+        let first = (1...8).filter { _ in health.missed(damaged: true, now: 1) }
+        check(first == [8], "eight damaged frames trigger one USB video repair")
+        let early = (1...80).filter { _ in health.missed(damaged: false, now: 2) }
+        check(early.isEmpty, "no restart loop during a burst of dropped frames")
+        health.received()
+        let missing = (1...30).filter { _ in health.missed(damaged: false, now: 7) }
+        check(missing == [30], "a stream that sends only drop callbacks is repaired")
+        let nv12 = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        let full = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        let rgb = kCVPixelFormatType_32BGRA
+        let offered = [rgb, full, nv12]
+        check(USBVideoHealth.format(offered) == nv12, "keep the original sharpening path on a healthy feed")
+        check(USBVideoHealth.format(offered, replacing: nv12) == rgb, "recover damaged chroma via packed BGRA")
+        check(USBVideoHealth.format(offered, replacing: rgb) == nv12, "recover a stalled BGRA output")
+        check(USBVideoHealth.format([full], replacing: full) == full, "a single supported format can be reopened")
+        check(USBVideoHealth.format([]) == nil, "unsupported USB settings are not requested")
+        check(WirelessSession.setupFailure("the iPhone stopped responding while receiving data (TCP write timeout)")?.contains("USB") == true,
+              "Wi-Fi setup stalls give a recovery instruction")
+    }
+
     static func main() {
         _ = NSApplication.shared
+        testUSBRecovery()
         if let icon = NSImage(contentsOfFile: "mirrorgiacay/Assets.xcassets/AppIcon.appiconset/icon_512x512.png") {
             NSApp.applicationIconImage = icon
         }

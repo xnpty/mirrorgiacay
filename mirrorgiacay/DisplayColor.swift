@@ -12,10 +12,18 @@ enum VideoColor {
                type == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
     }
 
-    static func isUsable(_ buffer: CVPixelBuffer) -> Bool {
+    /// Some USB decoders clamp cleared chroma to the video-range floor
+    /// (16,16) instead of leaving (0,0). Neither pair encodes a real green.
+    /// Check both components together so a saturated single channel survives.
+    @inline(__always)
+    private static func missingChroma(_ pair: UInt16) -> Bool {
+        pair & 0xff < 20 && pair >> 8 < 20
+    }
+
+    static func isUsable(_ buffer: CVPixelBuffer, usb: Bool = false) -> Bool {
         let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
         guard w > 0, h > 0 else { return false }
-        guard isNV12(buffer) else { return true }
+        guard isNV12(buffer) else { return !usb || usablePackedUSB(buffer, width: w, height: h) }
         guard CVPixelBufferGetPlaneCount(buffer) == 2,
               CVPixelBufferGetWidthOfPlane(buffer, 0) >= w, CVPixelBufferGetHeightOfPlane(buffer, 0) >= h,
               CVPixelBufferGetBytesPerRowOfPlane(buffer, 0) >= w,
@@ -31,6 +39,24 @@ enum VideoColor {
         // correct. A neutral chroma pair is 128,128. No valid RGB colour
         // produces 0,0. Ignore row padding, which the producer needn't fill.
         let cw = (w + 1) / 2, ch = (h + 1) / 2
+        if usb {
+            // A line near the edge can lie entirely between grid samples.
+            // Only probe the visible portion, never the extended pixels.
+            let rect = CVImageBufferGetCleanRect(buffer)
+            let left = max(0, min(cw - 1, Int(rect.minX / 2)))
+            let right = min(cw - 1, max(left, Int((rect.maxX - 1) / 2)))
+            let top = max(0, min(ch - 1, Int(rect.minY / 2)))
+            let bottom = min(ch - 1, max(top, Int((rect.maxY - 1) / 2)))
+            for y in top...bottom {
+                let row = uv + y * stride
+                let center = (left + right) / 2
+                if missingChroma(row.loadUnaligned(fromByteOffset: center * 2, as: UInt16.self)),
+                   missingChroma(row.loadUnaligned(fromByteOffset: (left + center) / 2 * 2, as: UInt16.self)),
+                   missingChroma(row.loadUnaligned(fromByteOffset: (center + right) / 2 * 2, as: UInt16.self)) {
+                    return false
+                }
+            }
+        }
         // One populated tile cannot vouch for the rest of the image. Check a
         // grid inside the visible pixels to catch partially cleared frames
         // and strips, including after rotation. Never inspect row padding.
@@ -42,7 +68,8 @@ enum VideoColor {
             var rowValid = false
             for col in 0..<columns {
                 let x = (2 * col + 1) * cw / (2 * columns) * 2
-                if line.loadUnaligned(fromByteOffset: x, as: UInt16.self) == 0 {
+                let pair = line.loadUnaligned(fromByteOffset: x, as: UInt16.self)
+                if usb ? missingChroma(pair) : pair == 0 {
                     missing += 1
                 } else {
                     rowValid = true
@@ -52,6 +79,34 @@ enum VideoColor {
             if !rowValid { return false }
         }
         return emptyColumns == 0 && missing * 12 < rows * columns
+    }
+
+    private static func usablePackedUSB(_ buffer: CVPixelBuffer, width: Int, height: Int) -> Bool {
+        let format = CVPixelBufferGetPixelFormatType(buffer)
+        let bgra = format == kCVPixelFormatType_32BGRA
+        guard bgra || format == kCVPixelFormatType_422YpCbCr8 else { return false }
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+        let groups = bgra ? width : (width + 1) / 2
+        guard stride >= groups * 4, CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return false }
+        // 2vuy stores Cb,Y0,Cr,Y1. In BGRA a cleared surface has no alpha
+        // or colour at all. Opaque black and green must remain displayable.
+        let rows = min(16, height), columns = min(12, groups)
+        for y in 0..<rows {
+            let line = base + (2 * y + 1) * height / (2 * rows) * stride
+            var valid = false
+            for x in 0..<columns {
+                let offset = (2 * x + 1) * groups / (2 * columns) * 4
+                let word = line.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+                if bgra ? word != 0 : ((word & 255) >= 20 || ((word >> 16) & 255) >= 20) {
+                    valid = true
+                    break
+                }
+            }
+            if !valid { return false }
+        }
+        return true
     }
 
     static func conversion(for buffer: CVPixelBuffer) -> vImage_YpCbCrToARGB? {

@@ -43,9 +43,14 @@ final class UserTunnel {
         if already { handler(closeReason ?? "the tunnel closed") }
     }
 
-    init(lockdown: Lockdown) throws {
-        resendAfter = lockdown.link.isWiFi ? 1.0 : 0.5
-        stream = try lockdown.connect(try lockdown.startService(Self.serviceName))
+    convenience init(lockdown: Lockdown) throws {
+        let transport = try lockdown.connect(try lockdown.startService(Self.serviceName), readTimeout: 12)
+        try self.init(transport: transport, resendAfter: lockdown.link.isWiFi ? 1.0 : 0.5)
+    }
+
+    init(transport: ByteStream, resendAfter: TimeInterval) throws {
+        self.resendAfter = resendAfter
+        stream = transport
         let request = try JSONSerialization.data(withJSONObject: ["type": "clientHandshakeRequest", "mtu": 16000])
         var length = UInt16(request.count).bigEndian
         try stream.write(Data("CDTunnel".utf8) + Data(bytes: &length, count: 2) + request)
@@ -66,6 +71,10 @@ final class UserTunnel {
         rsdPort = UInt16(reply["serverRSDPort"] as? Int ?? 58783)
         mtu = client["mtu"] as? Int ?? 1280
 
+        // Only the handshake has a read deadline. An established phone
+        // may legitimately be quiet between touches.
+        (stream as? SocketStream)?.setReadTimeout(0)
+        (stream as? TLSStream)?.setReadTimeout(0)
         let thread = Thread { [weak self] in self?.readLoop() }
         thread.name = "mirrorgiacay tunnel"
         thread.qualityOfService = .userInteractive
@@ -97,13 +106,14 @@ final class UserTunnel {
     }
 
     /// Opens a TCP connection to `port` on the phone and waits for it to be established.
-    func connect(port: UInt16, timeout: TimeInterval = 5, receiveWindowScale: UInt8? = nil) throws -> TCPConnection {
+    func connect(port: UInt16, timeout: TimeInterval = 5, receiveWindowScale: UInt8? = nil,
+                 writeTimeout: TimeInterval = 15) throws -> TCPConnection {
         lock.lock()
         guard !closed else { lock.unlock(); throw NativeError("the tunnel is closed") }
         var localPort = UInt16.random(in: 49152...65000)
         while connections[localPort] != nil { localPort = UInt16.random(in: 49152...65000) }
         let connection = TCPConnection(tunnel: self, localPort: localPort, remotePort: port, mss: max(536, mtu - 60),
-                                       resendAfter: resendAfter, receiveWindowScale: receiveWindowScale)
+                                       resendAfter: resendAfter, receiveWindowScale: receiveWindowScale, writeTimeout: writeTimeout)
         connections[localPort] = connection
         lock.unlock()
         do {
@@ -221,6 +231,7 @@ struct TCPSegment {
     let ackNumber: UInt32
     let flags: UInt8
     let window: UInt16
+    let maximumSegmentSize: UInt16?
     let windowScale: UInt8?
     let payload: Data
 
@@ -234,6 +245,7 @@ struct TCPSegment {
         sourcePort = u16(0); destinationPort = u16(2); seq = u32(4); ackNumber = u32(8)
         flags = b[13]; window = u16(14)
         var scale: UInt8?
+        var peerMSS: UInt16?
         if flags & Self.syn != 0 {
             var index = 20
             while index < offset {
@@ -243,10 +255,12 @@ struct TCPSegment {
                 guard index + 1 < offset else { return nil }
                 let length = Int(b[index + 1])
                 guard length >= 2, index + length <= offset else { return nil }
+                if kind == 2 && length == 4 && u16(index + 2) > 0 { peerMSS = u16(index + 2) }
                 if kind == 3 && length == 3 { scale = min(14, b[index + 2]) }
                 index += length
             }
         }
+        maximumSegmentSize = peerMSS
         windowScale = scale
         payload = data.dropFirst(offset)
     }
@@ -294,8 +308,11 @@ final class TCPConnection: ByteStream {
     let localPort: UInt16
     let remotePort: UInt16
     private unowned let tunnel: UserTunnel
-    private let mss: Int
+    private var mss: Int
     private let resendAfter: TimeInterval
+    private let writeTimeout: TimeInterval
+    private var probing = false
+    private var probeDelay: TimeInterval = 0
     private let cond = NSCondition()
     private let sendLock = NSLock()
     private var state = State.synSent
@@ -307,16 +324,17 @@ final class TCPConnection: ByteStream {
     private var sendWindowScale: UInt8 = 0
     private var rcvNxt: UInt32 = 0
     private var unacked = Data()          // bytes from sndUna to sndNxt, for a resend
-    private var lastProgress = Date()
+    private var lastTransmission = CACurrentMediaTime()
     private var received = Data()
     private var peerFinished = false
     private var failure: String?
     private static let window: UInt16 = 65535
 
     init(tunnel: UserTunnel, localPort: UInt16, remotePort: UInt16, mss: Int, resendAfter: TimeInterval = 0.5,
-         receiveWindowScale: UInt8? = nil) {
+         receiveWindowScale: UInt8? = nil, writeTimeout: TimeInterval = 15) {
         self.tunnel = tunnel
         self.resendAfter = resendAfter
+        self.writeTimeout = writeTimeout
         self.localPort = localPort
         self.remotePort = remotePort
         self.receiveWindowScale = receiveWindowScale
@@ -365,6 +383,9 @@ final class TCPConnection: ByteStream {
             rcvNxt = s.seq &+ 1
             sndUna = s.ackNumber
             sndWnd = UInt32(s.window)
+            // The tunnel MTU is only our limit. The iPhone can advertise
+            // a smaller inbound MSS, especially for bulk developer images.
+            mss = min(mss, Int(s.maximumSegmentSize ?? 1220))
             // SYN and SYN-ACK themselves never use scaling. The peer can
             // decline the option, in which case the original 64 KiB applies.
             if let proposed = receiveWindowScale, let peer = s.windowScale {
@@ -372,7 +393,7 @@ final class TCPConnection: ByteStream {
                 Log.info("Wi-Fi display: negotiated \(Int(Self.window) << proposed) byte receive window")
             }
             state = .established
-            lastProgress = Date()
+            lastTransmission = CACurrentMediaTime()
             reply = packet(seq: sndNxt, flags: TCPSegment.ack)
         case .established:
             if s.flags & TCPSegment.ack != 0 {
@@ -381,9 +402,22 @@ final class TCPConnection: ByteStream {
                 if advance > 0 && advance <= outstanding {
                     unacked.removeFirst(min(Int(advance), unacked.count))
                     sndUna = s.ackNumber
-                    lastProgress = Date()
+                    lastTransmission = CACurrentMediaTime()
+                    probing = false
+                    probeDelay = 0
                 }
-                sndWnd = UInt32(s.window) << sendWindowScale
+                if advance >= 0 && advance <= outstanding {
+                    let previous = sndWnd
+                    sndWnd = UInt32(s.window) << sendWindowScale
+                    if previous == 0 && sndWnd > 0 && !unacked.isEmpty {
+                        // The last probe may have arrived while the window
+                        // was still closed. Resend at its original offset.
+                        lastTransmission = CACurrentMediaTime()
+                        probeDelay = 0
+                        reply = packet(seq: sndUna, flags: TCPSegment.ack | TCPSegment.psh,
+                                       payload: Data(unacked.prefix(min(mss, Int(sndWnd)))))
+                    }
+                }
             }
             // A segment that isn't the next one we expect gets an ACK saying where we are. That is how TCP
             // keep-alive probes work (one byte before what we have, often empty): dtuhidd sends them every few
@@ -410,10 +444,13 @@ final class TCPConnection: ByteStream {
 
     func retransmitIfNeeded() {
         cond.lock()
-        guard state == .established, !unacked.isEmpty, Date().timeIntervalSince(lastProgress) > resendAfter else { cond.unlock(); return }
-        let chunk = unacked.prefix(mss)
+        let now = CACurrentMediaTime()
+        guard state == .established, !unacked.isEmpty,
+              now - lastTransmission >= max(resendAfter, probeDelay) else { cond.unlock(); return }
+        let chunk = unacked.prefix(min(mss, max(1, Int(sndWnd))))
         let segment = packet(seq: sndUna, flags: TCPSegment.ack | TCPSegment.psh, payload: Data(chunk))
-        lastProgress = Date()
+        lastTransmission = now
+        if sndWnd == 0 { probeDelay = min(4, 2 * max(resendAfter, probeDelay)) }
         cond.unlock()
         try? tunnel.sendPacket(segment)
     }
@@ -455,17 +492,39 @@ final class TCPConnection: ByteStream {
         while offset < data.count {
             cond.lock()
             var chunkSize = 0
-            while failure == nil && state == .established {
+            var acknowledged = sndUna
+            var beganWaiting = CACurrentMediaTime()
+            while failure == nil && state == .established && !peerFinished {
                 let inFlight = Int(sndNxt &- sndUna)
-                chunkSize = min(mss, data.count - offset, Int(sndWnd) - inFlight)
+                chunkSize = probing ? 0 : min(mss, data.count - offset, Int(sndWnd) - inFlight)
                 if chunkSize > 0 { break }
-                cond.wait(until: Date().addingTimeInterval(0.5))
+                let now = CACurrentMediaTime()
+                if acknowledged != sndUna {
+                    acknowledged = sndUna
+                    beganWaiting = now
+                }
+                let waited = now - beganWaiting
+                if waited >= writeTimeout {
+                    cond.unlock()
+                    throw NativeError("the iPhone stopped responding while receiving data (TCP write timeout)")
+                }
+                // If all previous bytes were acknowledged, the retransmit
+                // timer has nothing to send. Probe a closed window with one
+                // byte of real data and retain it until the iPhone ACKs it.
+                if sndWnd == 0 && inFlight == 0 && waited >= resendAfter {
+                    probing = true
+                    probeDelay = resendAfter
+                    chunkSize = 1
+                    break
+                }
+                let wake = min(writeTimeout - waited, min(0.5, resendAfter))
+                _ = cond.wait(until: Date().addingTimeInterval(wake))
             }
             if let failure { cond.unlock(); throw NativeError(failure) }
-            guard state == .established else { cond.unlock(); throw NativeError("the connection is closed") }
+            guard state == .established, !peerFinished else { cond.unlock(); throw NativeError("the connection closed") }
             let chunk = data.subdata(in: data.startIndex + offset ..< data.startIndex + offset + chunkSize)
             let segment = packet(seq: sndNxt, flags: TCPSegment.ack | TCPSegment.psh, payload: chunk)
-            if unacked.isEmpty { lastProgress = Date() }
+            if unacked.isEmpty { lastTransmission = CACurrentMediaTime() }
             unacked.append(chunk)
             sndNxt &+= UInt32(chunkSize)
             cond.unlock()

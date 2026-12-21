@@ -4,6 +4,40 @@ import CoreMediaIO
 import Foundation
 import QuartzCore
 
+/// Counts only consecutive failures on one USB feed. Transient late frames
+/// should never tear down audio or the control tunnel.
+struct USBVideoHealth {
+    private(set) var missing = 0
+    private(set) var damaged = 0
+    private var lastRepair: CFTimeInterval?
+
+    mutating func received() {
+        missing = 0
+        damaged = 0
+    }
+
+    mutating func missed(damaged: Bool, now: CFTimeInterval) -> Bool {
+        missing += 1
+        if damaged { self.damaged += 1 }
+        guard self.damaged >= 8 || missing >= 30 else { return false }
+        if let lastRepair, now - lastRepair < 5 { return false }
+        lastRepair = now
+        received()
+        return true
+    }
+
+    static func format(_ available: [OSType], replacing previous: OSType? = nil) -> OSType? {
+        let formats = [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                       kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+                       kCVPixelFormatType_32BGRA, kCVPixelFormatType_422YpCbCr8]
+        let supported = formats.filter(available.contains)
+        if let previous, previous != kCVPixelFormatType_32BGRA, supported.contains(kCVPixelFormatType_32BGRA) {
+            return kCVPixelFormatType_32BGRA
+        }
+        return supported.first { $0 != previous } ?? supported.first
+    }
+}
+
 /// Finds a USB-connected iPhone's screen
 /// and runs an AVCaptureSession for it. All callbacks arrive on the main queue.
 final class ScreenCapture: NSObject {
@@ -51,14 +85,16 @@ final class ScreenCapture: NSObject {
 
     private let sessionQueue = DispatchQueue(label: "local.mirrorgiacay.session")
     private let frameQueue = DispatchQueue(label: "local.mirrorgiacay.frames", qos: .userInteractive)
-    private let videoOutput = AVCaptureVideoDataOutput()
+    private var videoOutput: AVCaptureVideoDataOutput?      // session queue
+    private var frameOutput: AVCaptureVideoDataOutput?      // frame queue
+    private var generation = 0                             // main queue
+    private var frameGeneration = 0                        // frame queue
     private let audioOutput = AVCaptureAudioPreviewOutput()
     private var currentDevice: AVCaptureDevice?
     private var audioAllowed = false
     private var discovery: AVCaptureDevice.DiscoverySession?
     private var devicesObservation: NSKeyValueObservation?
     private var pollTimer: Timer?
-    private var framesTimer: Timer?
     private var observers: [NSObjectProtocol] = []
 
     private let bufferLock = NSLock()
@@ -72,8 +108,7 @@ final class ScreenCapture: NSObject {
     private var windowStart: CFTimeInterval = 0
     private var windowFrames = 0
     private var windowDropped = 0
-    private var damagedFrames = 0
-    private var lastRecovery: CFTimeInterval = 0
+    private var health = USBVideoHealth()
     private var windowAges: [Double] = []
 
     // MARK: Start
@@ -183,11 +218,12 @@ final class ScreenCapture: NSObject {
     // MARK: Session
 
     private func use(_ device: AVCaptureDevice) {
+        generation += 1
+        let token = generation
         currentDevice = device
         deviceName = device.localizedName
         deviceUniqueID = device.uniqueID
         gotFirstFrame = false
-        frameCount = 0
         startedAt = CACurrentMediaTime()
         state = .waitingForFrames(deviceName: device.localizedName)
         scheduleWatchdog(for: device)
@@ -204,16 +240,10 @@ final class ScreenCapture: NSObject {
                 guard session.canAddInput(input) else { throw NSError(domain: "MirrorGiaCay", code: 1,
                     userInfo: [NSLocalizedDescriptionKey: "macOS would not let MirrorGiaCay open the iPhone screen."]) }
                 session.addInput(input)
-                self.videoOutput.alwaysDiscardsLateVideoFrames = true
-                self.videoOutput.setSampleBufferDelegate(self, queue: self.frameQueue)
-                if session.canAddOutput(self.videoOutput) { session.addOutput(self.videoOutput) }
-                // Ask for a concrete pixel format. The iPhone's "native" format is a muxed audio+video stream
-                // ('muxx'), and with an empty settings dictionary the video data output receives nothing.
-                let available = self.videoOutput.availableVideoPixelFormatTypes
-                let preferred: [OSType] = [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-                                           kCVPixelFormatType_422YpCbCr8, kCVPixelFormatType_32BGRA]
-                let format = preferred.first(where: available.contains) ?? kCVPixelFormatType_32BGRA
-                self.videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: format]
+                guard let format = self.attachVideo(generation: token) else {
+                    throw NSError(domain: "MirrorGiaCay", code: 2, userInfo: [
+                        NSLocalizedDescriptionKey: "The iPhone did not provide a supported USB video format."])
+                }
                 if audio, volume > 0, session.canAddOutput(self.audioOutput) {
                     self.audioOutput.volume = volume
                     session.addOutput(self.audioOutput)
@@ -227,10 +257,61 @@ final class ScreenCapture: NSObject {
                 session.commitConfiguration()
                 Log.error("could not start capture: \(error.localizedDescription)")
                 DispatchQueue.main.async {
+                    guard self.generation == token else { return }
                     self.currentDevice = nil
                     self.state = .failed(error.localizedDescription)
                 }
             }
+        }
+    }
+
+    /// Called inside a session configuration. Attach the output before querying
+    /// formats. A muxed iPhone feed needs an explicit pixel format.
+    private func attachVideo(generation token: Int, replacing previous: OSType? = nil) -> OSType? {
+        let output = AVCaptureVideoDataOutput()
+        guard session.canAddOutput(output) else { return nil }
+        output.alwaysDiscardsLateVideoFrames = true
+        session.addOutput(output)
+        guard let format = USBVideoHealth.format(output.availableVideoPixelFormatTypes, replacing: previous) else {
+            session.removeOutput(output)
+            return nil
+        }
+        output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: format]
+        videoOutput = output
+        frameQueue.async {
+            if self.frameGeneration != token {
+                self.health = USBVideoHealth()
+                self.frameGeneration = token
+                self.frameCount = 0
+                self.windowStart = 0
+                self.windowFrames = 0
+                self.windowDropped = 0
+                self.windowAges.removeAll(keepingCapacity: true)
+            }
+            self.frameOutput = output
+        }
+        output.setSampleBufferDelegate(self, queue: frameQueue)
+        return format
+    }
+
+    /// Replace just the video tap. The last good frame stays on screen,
+    /// and neither the audio output nor the paired device is disconnected.
+    private func repairVideo(_ output: AVCaptureOutput, token: Int) {
+        sessionQueue.async { [weak self] in
+            guard let self, let old = self.videoOutput, old === output, self.session.outputs.contains(old) else { return }
+            let previous = old.videoSettings[kCVPixelBufferPixelFormatTypeKey as String] as? OSType
+            self.session.beginConfiguration()
+            self.session.removeOutput(old)
+            if let next = self.attachVideo(generation: token, replacing: previous) {
+                old.setSampleBufferDelegate(nil, queue: nil)
+                Log.info("USB video: recovered output using \(Self.fourCC(next))")
+            } else if self.session.canAddOutput(old) {
+                self.session.addOutput(old)
+                Log.info("USB video: restored the previous output")
+            } else {
+                Log.error("USB video: could not restore capture output")
+            }
+            self.session.commitConfiguration()
         }
     }
 
@@ -253,12 +334,22 @@ final class ScreenCapture: NSObject {
 
     private func deviceWentAway() {
         guard currentDevice != nil else { return }
+        generation += 1
+        watchdog?.cancel()
         Log.info("iPhone screen went away")
         currentDevice = nil
         deviceName = nil
         deviceUniqueID = nil
-        bufferLock.lock(); latestBuffer = nil; lastFrameSize = .zero; bufferLock.unlock()
-        sessionQueue.async { [session] in
+        frameQueue.async {
+            self.frameOutput = nil
+            self.bufferLock.lock()
+            self.latestBuffer = nil
+            self.lastFrameSize = .zero
+            self.bufferLock.unlock()
+        }
+        sessionQueue.async { [self] in
+            self.videoOutput?.setSampleBufferDelegate(nil, queue: nil)
+            self.videoOutput = nil
             session.stopRunning()
             session.beginConfiguration()
             for input in session.inputs { session.removeInput(input) }
@@ -268,18 +359,24 @@ final class ScreenCapture: NSObject {
         state = .waitingForDevice
     }
 
-    /// If the frame tap stays silent, say so in the log and show the live preview anyway: the preview layer has its
-    /// own path from the device, so the user still sees the iPhone even if per-frame access fails.
+    /// A silent output cannot trigger the frame delegate's recovery.
     private func scheduleWatchdog(for device: AVCaptureDevice) {
         watchdog?.cancel()
+        let token = generation
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.currentDevice?.uniqueID == device.uniqueID, !self.gotFirstFrame else { return }
+            guard let self, self.generation == token, self.currentDevice?.uniqueID == device.uniqueID, !self.gotFirstFrame else { return }
             Log.error("no video frames \(Int(CACurrentMediaTime() - self.startedAt)) s after start; running=\(self.session.isRunning)")
-            self.logTopology()
-            self.state = .live(deviceName: device.localizedName)
+            self.frameQueue.async {
+                guard self.frameGeneration == token, self.frameCount == 0, let output = self.frameOutput else { return }
+                self.repairVideo(output, token: token)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+                guard let self, self.generation == token, !self.gotFirstFrame else { return }
+                self.state = .failed("No USB video received. Unlock your iPhone and reconnect the cable.")
+            }
         }
         watchdog = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
     }
 
     private func logTopology() {
@@ -367,28 +464,28 @@ final class ScreenCapture: NSObject {
 
 extension ScreenCapture: AVCaptureVideoDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard output === frameOutput else { return }
         windowDropped += 1
+        if health.missed(damaged: false, now: CACurrentMediaTime()) {
+            Log.info("USB video: consecutive missing frames, reconfiguring video")
+            repairVideo(output, token: frameGeneration)
+        }
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard output === frameOutput else { return }
         let now = CACurrentMediaTime()
         guard CMSampleBufferIsValid(sampleBuffer), CMSampleBufferDataIsReady(sampleBuffer),
-              let buffer = CMSampleBufferGetImageBuffer(sampleBuffer), VideoColor.isUsable(buffer) else {
+              let buffer = CMSampleBufferGetImageBuffer(sampleBuffer), VideoColor.isUsable(buffer, usb: true) else {
             windowDropped += 1
-            damagedFrames += 1
-            if damagedFrames == 1 { Log.info("video feed: skipped an incomplete frame") }
-            if damagedFrames >= 20, now - lastRecovery > 15 {
-                lastRecovery = now
-                damagedFrames = 0
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, !self.onHold, self.currentDevice != nil else { return }
-                    Log.info("video feed: restarting after consecutive invalid frames")
-                    self.reconnect()
-                }
+            if health.damaged == 0 { Log.info("USB video: skipped incomplete frame") }
+            if health.missed(damaged: true, now: now) {
+                Log.info("USB video: consecutive damaged frames, reconfiguring video")
+                repairVideo(output, token: frameGeneration)
             }
             return
         }
-        damagedFrames = 0
+        health.received()
         onSampleBuffer?(sampleBuffer)
         let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
         bufferLock.lock()
@@ -400,14 +497,17 @@ extension ScreenCapture: AVCaptureVideoDataOutputSampleBufferDelegate {
         onFrame?(now, buffer)
         noteFrame(sampleBuffer, now: now)
         frameCount += 1
-        if frameCount == 1 {
-            Log.info(String(format: "first video frame after %.1f s, format %@", now - startedAt,
-                            Self.fourCC(CVPixelBufferGetPixelFormatType(buffer))))
-        }
-        if sizeChanged || !gotFirstFrame {
-            let first = !gotFirstFrame
-            gotFirstFrame = true
+        if sizeChanged || frameCount == 1 {
+            let first = frameCount == 1
+            let token = frameGeneration
             DispatchQueue.main.async {
+                guard self.generation == token else { return }
+                if first {
+                    self.gotFirstFrame = true
+                    self.watchdog?.cancel()
+                    Log.info(String(format: "first video frame after %.1f s, format %@", now - self.startedAt,
+                                    Self.fourCC(CVPixelBufferGetPixelFormatType(buffer))))
+                }
                 if sizeChanged {
                     self.videoSize = size
                     Log.info("iPhone screen is \(Int(size.width))x\(Int(size.height))")

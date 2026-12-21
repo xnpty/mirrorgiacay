@@ -5,6 +5,9 @@ import Foundation
 /// always empty, so no HPACK is needed. A reader thread handles flow control (WINDOW_UPDATE, SETTINGS, PING) and
 /// queues replies.
 final class RemoteXPCConnection {
+    /// A service may reject an upload before draining its file streams.
+    /// Surface its actual reply to the service instead of waiting for credit.
+    struct EarlyFileReply: Error { let response: XPC }
     private static let preface = Data("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".utf8)
     private static let rootChannel: UInt32 = 1
     private static let replyChannel: UInt32 = 3
@@ -13,6 +16,7 @@ final class RemoteXPCConnection {
     enum FrameType: UInt8 { case data = 0, headers = 1, rstStream = 3, settings = 4, ping = 6, goAway = 7, windowUpdate = 8 }
 
     let stream: ByteStream
+    private let flowTimeout: TimeInterval
     private let writeLock = NSLock()
     private let cond = NSCondition()
     private var nextMessageID: UInt64 = 0
@@ -29,7 +33,8 @@ final class RemoteXPCConnection {
     private var fileStreams: Set<UInt32> = []
     private var resetFileStreams: Set<UInt32> = []
 
-    init(stream: ByteStream) throws {
+    init(stream: ByteStream, flowTimeout: TimeInterval = 20) throws {
+        self.flowTimeout = flowTimeout
         self.stream = stream
         try stream.write(Self.preface)
         try sendFrame(.settings, flags: 0, stream: 0,
@@ -58,7 +63,13 @@ final class RemoteXPCConnection {
         guard ok else { stream.close(); throw NativeError("RemoteXPC handshake: \(why ?? "no answer")") }
     }
 
-    func close() { stream.close() }
+    func close() {
+        cond.lock()
+        if failure == nil { failure = "the connection closed" }
+        cond.broadcast()
+        cond.unlock()
+        stream.close()
+    }
 
     /// False once the device reset or closed the connection.
     var isOpen: Bool {
@@ -82,27 +93,32 @@ final class RemoteXPCConnection {
     /// Sends the bytes of a file a message announced with `.fileTransfer(id:size:)`, on a stream of its own. The
     /// stream's first frame carries the transfer id, which is how the device matches it to the announcement; the
     /// bytes follow at once (waiting for the device's acknowledgement makes it reset the stream).
-    func sendFile(transferID: UInt64, _ bytes: Data) throws {
+    func sendFile(transferID: UInt64, _ bytes: Data, cancelled: () -> Bool = { false },
+                  progress: (Int) throws -> Void = { _ in }) throws {
+        guard !cancelled() else { throw CancellationError() }
         cond.lock()
         let id = nextStreamID
         nextStreamID += 2
         fileStreams.insert(id)
         cond.unlock()
         try sendFrame(.headers, flags: 0x4, stream: id, payload: Data())
-        try sendData(stream: id, XPCWrapper(flags: [.alwaysSet, .fileTxStreamRequest], messageID: transferID, payload: nil).encoded())
-        try sendData(stream: id, bytes)
+        try sendData(stream: id, XPCWrapper(flags: [.alwaysSet, .fileTxStreamRequest], messageID: transferID,
+                                            payload: nil).encoded(), cancelled: cancelled)
+        try sendData(stream: id, bytes, cancelled: cancelled, progress: progress)
         try sendFrame(.data, flags: 0x1, stream: id, payload: Data())   // END_STREAM
     }
 
     /// DATA frames as the peer's windows allow. Every one counts against them, the handshake's included: a frame left
     /// uncounted lets a later large send overrun the window, which the device answers with GOAWAY.
-    private func sendData(stream id: UInt32, _ bytes: Data) throws {
+    private func sendData(stream id: UInt32, _ bytes: Data, cancelled: () -> Bool = { false },
+                          progress: (Int) throws -> Void = { _ in }) throws {
         var offset = 0
         while offset < bytes.count {
-            let chunk = try reserve(stream: id, wanted: bytes.count - offset)
+            let chunk = try reserve(stream: id, wanted: bytes.count - offset, cancelled: cancelled)
             try sendFrame(.data, flags: 0, stream: id,
                           payload: bytes.subdata(in: bytes.startIndex + offset ..< bytes.startIndex + offset + chunk))
             offset += chunk
+            try progress(offset)
         }
     }
 
@@ -125,10 +141,17 @@ final class RemoteXPCConnection {
 
     // MARK: Frames
 
-    private func reserve(stream id: UInt32, wanted: Int) throws -> Int {
+    private func reserve(stream id: UInt32, wanted: Int, cancelled: () -> Bool) throws -> Int {
         cond.lock()
         defer { cond.unlock() }
+        // SETTINGS and credits for other streams wake all writers. They do
+        // not count as progress for the particular file that is blocked.
+        let deadline = ProcessInfo.processInfo.systemUptime + flowTimeout
         while true {
+            if fileStreams.contains(id) {
+                if cancelled() { throw CancellationError() }
+                if let reply = replies.first { throw EarlyFileReply(response: reply) }
+            }
             if let failure { throw NativeError("RemoteXPC: \(failure)") }
             if resetFileStreams.contains(id) { throw NativeError("RemoteXPC: the device refused the file") }
             let budget = min(connectionWindow, streamWindows[id] ?? peerInitialWindow, peerMaxFrame, wanted)
@@ -137,7 +160,11 @@ final class RemoteXPCConnection {
                 streamWindows[id] = (streamWindows[id] ?? peerInitialWindow) - budget
                 return budget
             }
-            if !cond.wait(until: Date().addingTimeInterval(30)) { throw NativeError("RemoteXPC: the device stopped reading") }
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else {
+                throw NativeError("the iPhone stopped responding while receiving data (HTTP/2 flow control)")
+            }
+            _ = cond.wait(until: Date().addingTimeInterval(fileStreams.contains(id) ? min(0.2, remaining) : remaining))
         }
     }
 
@@ -212,7 +239,9 @@ final class RemoteXPCConnection {
             var ready: [XPC] = []
             while let (message, used) = try XPCWrapper.parse(buffer) {
                 buffer = used == buffer.count ? Data() : buffer.subdata(in: used..<buffer.count)
-                if let body = message.payload, !body.entries.isEmpty { ready.append(body) }
+                if !message.flags.contains(.fileTxStreamResponse), let body = message.payload, !body.entries.isEmpty {
+                    ready.append(body)
+                }
             }
             if !buffer.isEmpty { buffers[id] = buffer }
             consumed += payload.count

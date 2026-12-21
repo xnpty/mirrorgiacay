@@ -11,17 +11,43 @@ import Foundation
 /// iOS 27 and later take the image as a "cryptex" through cryptexd; iOS 17 to 26 through the image mounter.
 enum DeveloperImage {
     typealias Status = (String) -> Void
+    private static let preparation = DeveloperPreparationGate()
+
+    struct Upload {
+        let total: Int
+        private let deadline: TimeInterval
+        private var lastStep = -1
+
+        init(total: Int, timeout: TimeInterval = 120) {
+            self.total = max(1, total)
+            deadline = ProcessInfo.processInfo.systemUptime + timeout
+        }
+
+        mutating func report(_ sent: Int, cancelled: () -> Bool, status: Status) throws {
+            guard !cancelled() else { throw CancellationError() }
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                throw NativeError("the iPhone stopped responding while loading the developer tools")
+            }
+            let percent = min(100, 100 * sent / total)
+            if percent / 10 > lastStep {
+                lastStep = percent / 10
+                status("Sending developer tools to iPhone (\(percent)%)…")
+            }
+        }
+    }
 
     static let mirror = "https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/main/PersonalizedImages/"
 
     /// Loads the image onto the iPhone. `status` gets short progress lines for the person waiting. `dryRun` (for
     /// testing) does everything up to Apple's ticket and changes nothing on the iPhone.
-    static func mount(_ device: NativeDevice, dryRun: Bool = false, status: Status = { _ in }) throws {
+    static func mount(_ device: NativeDevice, dryRun: Bool = false, cancelled: () -> Bool = { false },
+                      status: Status = { _ in }) throws {
+        let phone = RemoteControl.normalize(device.lockdown.udid)
+        let waited = try preparation.acquire(phone, cancelled: cancelled, status: status)
+        defer { preparation.release(phone) }
         let version = (try? device.lockdown.value(key: "ProductVersion")) as? String ?? "0"
         let major = Int(version.split(separator: ".").first ?? "0") ?? 0
         guard major >= 17 else { throw NativeError("touch control needs iOS 17 or later (this iPhone has iOS \(version))") }
-        let features = device.discovery.features(of: Cryptexd.serviceName)
-        let useCryptex = major >= 27 && device.has(Cryptexd.serviceName) && (features.isEmpty || features.contains("CryptexInstall"))
 
         // First connects sometimes stall: right after the iPhone is trusted, just after Developer Mode is toggled, or
         // while it's locked, the image mounter can go quiet and never answer. Reads are now bounded (ImageMounter's
@@ -31,11 +57,22 @@ enum DeveloperImage {
         var lastError: Error?
         for attempt in 1...2 {
             do {
-                if useCryptex { try mountCryptex(device, dryRun: dryRun, status: status) }
-                else { try mountPersonalizedImage(device, dryRun: dryRun, status: status) }
+                guard !cancelled() else { throw CancellationError() }
+                if !dryRun && (waited || attempt > 1) {
+                    // A previous transfer may have finished while we waited for its reply.
+                    try device.rediscover()
+                    if device.has(IndigoHID.serviceName) { return }
+                }
+                let features = device.discovery.features(of: Cryptexd.serviceName)
+                let useCryptex = major >= 27 && device.has(Cryptexd.serviceName) &&
+                    (features.isEmpty || features.contains("CryptexInstall"))
+                Log.info("developer image: iOS \(major), \(useCryptex ? "cryptex" : "personalized"), attempt \(attempt)")
+                if useCryptex { try mountCryptex(device, dryRun: dryRun, cancelled: cancelled, status: status) }
+                else { try mountPersonalizedImage(device, dryRun: dryRun, cancelled: cancelled, status: status) }
                 return
             } catch {
-                guard attempt < 2, isTransientStall(error) else { throw error }
+                guard !cancelled() else { throw CancellationError() }
+                guard attempt < 2, !device.tunnel.isClosed, isTransientStall(error) else { throw error }
                 lastError = error
                 Log.info("developer image: mount attempt \(attempt) stalled (\(error.localizedDescription)); reconnecting and retrying")
                 status("The iPhone was busy; loading the developer tools again…")
@@ -63,10 +100,11 @@ enum DeveloperImage {
         "Cryptex1,GenericVolume": "Image.dmg.root_hash",
     ]
 
-    private static func mountCryptex(_ device: NativeDevice, dryRun: Bool, status: Status) throws {
+    private static func mountCryptex(_ device: NativeDevice, dryRun: Bool, cancelled: () -> Bool, status: Status) throws {
         let cryptexd = Cryptexd(device)
         let installed = try cryptexd.installedDDI()
         let mounted = try isMountedByImageMounter(device)
+        guard !cancelled() else { throw CancellationError() }
         if dryRun {
             status("dry run: cryptex \(installed ?? "not installed"), \(mounted ? "mounted" : "not mounted")")
         } else {
@@ -86,6 +124,7 @@ enum DeveloperImage {
             try cryptexIdentity(manifest)
         }
         let identity = files.identity
+        guard !cancelled() else { throw CancellationError() }
         func payload(_ key: String) throws -> Data { try files.data(cryptexFiles[key]!) }
 
         let chip = try cryptexd.personalizationIdentifiers()
@@ -123,6 +162,7 @@ enum DeveloperImage {
         }
         if dryRun { status("dry run: Apple signed a \(ticket.count)-byte ticket; nothing sent to the iPhone"); return }
 
+        guard !cancelled() else { throw CancellationError() }
         status("Loading Apple's developer tools onto the iPhone…")
         let properties: XPC = .dict([
             ("Cryptex1,UseProductClass", .bool(identity["Cryptex1,UseProductClass"] as? Bool ?? true)),
@@ -134,7 +174,9 @@ enum DeveloperImage {
         ])
         try cryptexd.install(image: try payload("Cryptex1,GenericDmg"), trustCache: try payload("Cryptex1,GenericTrustCache"),
                              ticket: ticket, info: try payload("Cryptex1,CryptexInfoPlist"),
-                             volumeHash: try payload("Cryptex1,GenericVolume"), properties: properties)
+                             volumeHash: try payload("Cryptex1,GenericVolume"), properties: properties,
+                             cancelled: cancelled, status: status)
+        status("Checking iPhone developer tools…")
         guard try cryptexd.installedDDI() != nil else {
             throw NativeError("the iPhone accepted the developer tools but doesn't list them")
         }
@@ -153,10 +195,11 @@ enum DeveloperImage {
 
     static let personalizedFolder = "Xcode_iOS_DDI_Personalized"
 
-    private static func mountPersonalizedImage(_ device: NativeDevice, dryRun: Bool, status: Status) throws {
+    private static func mountPersonalizedImage(_ device: NativeDevice, dryRun: Bool, cancelled: () -> Bool, status: Status) throws {
         let mounter = try ImageMounter(device.lockdown)
         defer { mounter.close() }
         if try mounter.isMounted("Personalized"), !dryRun {
+            guard !cancelled() else { throw CancellationError() }
             try unmountForeignImage(mounter, status: status)
             try mounter.reconnect()
         }
@@ -171,6 +214,7 @@ enum DeveloperImage {
             }
             return identity
         }
+        guard !cancelled() else { throw CancellationError() }
         let image = try files.data("Image.dmg")
         let trustCache = try files.data("Image.dmg.trustcache")
 
@@ -193,10 +237,18 @@ enum DeveloperImage {
         guard let ticket else { throw NativeError("Apple's signing server sent no ticket") }
         if dryRun { status("dry run: got a \(ticket.count)-byte ticket; nothing sent to the iPhone"); return }
 
+        guard !cancelled() else { throw CancellationError() }
         status("Loading Apple's developer tools onto the iPhone…")
         let ack = try mounter.request(["Command": "ReceiveBytes", "ImageType": "Personalized", "ImageSize": image.count, "ImageSignature": ticket])
         guard ack["Status"] as? String == "ReceiveBytesAck" else { throw NativeError("the iPhone refused the developer tools: \(ack)") }
-        try mounter.send(image)
+        var upload = Upload(total: image.count)
+        try upload.report(0, cancelled: cancelled, status: status)
+        for start in stride(from: 0, to: image.count, by: 128 * 1024) {
+            let end = min(image.count, start + 128 * 1024)
+            try mounter.send(image.subdata(in: start..<end))
+            try upload.report(end, cancelled: cancelled, status: status)
+        }
+        status("Waiting for iPhone to confirm the developer tools…")
         let received = try mounter.receive()
         guard received["Status"] as? String == "Complete" else { throw NativeError("the iPhone didn't take the developer tools: \(received)") }
         let mounted = try mounter.request(["Command": "MountImage", "ImageType": "Personalized", "ImageSignature": ticket, "ImageTrustCache": trustCache])
@@ -420,7 +472,8 @@ final class Cryptexd {
     }
 
     /// The request announces the five files; their bytes follow on streams of their own, then cryptexd replies.
-    func install(image: Data, trustCache: Data, ticket: Data, info: Data, volumeHash: Data, properties: XPC) throws {
+    func install(image: Data, trustCache: Data, ticket: Data, info: Data, volumeHash: Data, properties: XPC,
+                 cancelled: () -> Bool, status: DeveloperImage.Status) throws {
         let files: [(String, Data)] = [("image", image), ("trustcache", trustCache), ("im4m", ticket), ("info", info), ("volumehash", volumeHash)]
         var argv: [(String, XPC)] = [
             ("auth", .uint64(0)),
@@ -433,13 +486,34 @@ final class Cryptexd {
         for (i, (key, bytes)) in files.enumerated() { argv.append((key, .fileTransfer(id: UInt64(i + 1), size: UInt64(bytes.count)))) }
         let connection = try device.open(Self.serviceName)
         defer { connection.close() }
+        guard !cancelled() else { throw CancellationError() }
         try connection.send(.dict([("routine", .string("install")), ("argv", .dict(argv))]), wantingReply: true)
-        for (i, (_, bytes)) in files.enumerated() { try connection.sendFile(transferID: UInt64(i + 1), bytes) }
+        try Self.sendFiles(files, on: connection, cancelled: cancelled, status: status)
+        status("Waiting for iPhone to confirm the developer tools…")
         let reply: XPC
         do { reply = try connection.receive(timeout: 90) } catch {
             throw NativeError("the iPhone didn't confirm loading the developer tools (\(error))")
         }
         _ = try Self.unwrap("install", reply)
+    }
+
+    static func sendFiles(_ files: [(String, Data)], on connection: RemoteXPCConnection,
+                          cancelled: () -> Bool, status: DeveloperImage.Status) throws {
+        var upload = DeveloperImage.Upload(total: files.reduce(0) { $0 + $1.1.count })
+        var base = 0
+        for (i, (_, bytes)) in files.enumerated() {
+            try upload.report(base, cancelled: cancelled, status: status)
+            Log.info("developer image: sending file \(i + 1)/\(files.count) (\(bytes.count) bytes)")
+            do {
+                try connection.sendFile(transferID: UInt64(i + 1), bytes, cancelled: cancelled) { count in
+                    try upload.report(base + count, cancelled: cancelled, status: status)
+                }
+            } catch let early as RemoteXPCConnection.EarlyFileReply {
+                _ = try unwrap("install", early.response)
+                throw NativeError("the iPhone ended the developer tools transfer before receiving all files")
+            }
+            base += bytes.count
+        }
     }
 }
 
@@ -534,7 +608,7 @@ enum HTTP {
     static func send(_ request: URLRequest) throws -> Data {
         let done = DispatchSemaphore(value: 0)
         var result: Result<Data, Error> = .failure(NativeError("no answer"))
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        let task = URLSession.shared.dataTask(with: request) { data, response, error in
             if let error {
                 result = .failure(error)
             } else if let http = response as? HTTPURLResponse, http.statusCode != 200 {
@@ -543,8 +617,47 @@ enum HTTP {
                 result = .success(data ?? Data())
             }
             done.signal()
-        }.resume()
-        done.wait()
+        }
+        task.resume()
+        guard done.wait(timeout: .now() + request.timeoutInterval + 5) == .success else {
+            task.cancel()
+            throw NativeError("developer tools request timed out")
+        }
         return try result.get()
+    }
+}
+
+/// USB and Wi-Fi may see the same phone. Only one of them can prepare it at a time.
+final class DeveloperPreparationGate {
+    private let condition = NSCondition()
+    private var active = Set<String>()
+
+    func acquire(_ phone: String, cancelled: () -> Bool, status: DeveloperImage.Status) throws -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + 120
+        condition.lock()
+        defer { condition.unlock() }
+        let waited = active.contains(phone)
+        if waited {
+            condition.unlock()
+            status("Waiting for the previous iPhone setup to finish…")
+            condition.lock()
+        }
+        while active.contains(phone) {
+            guard !cancelled() else { throw CancellationError() }
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                throw NativeError("the previous developer tools transfer hasn't finished yet")
+            }
+            _ = condition.wait(until: Date().addingTimeInterval(0.2))
+        }
+        guard !cancelled() else { throw CancellationError() }
+        active.insert(phone)
+        return waited
+    }
+
+    func release(_ phone: String) {
+        condition.lock()
+        active.remove(phone)
+        condition.broadcast()
+        condition.unlock()
     }
 }

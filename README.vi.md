@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v3.6/MirrorGiaCay-3.6.dmg">Tải MirrorGiaCay 3.6 (24) cho Mac</a></strong>
-  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v3.6">Thông tin bản phát hành</a>
+  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v3.7/MirrorGiaCay-3.7.dmg">Tải MirrorGiaCay 3.7 (25) cho Mac</a></strong>
+  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v3.7">Thông tin bản phát hành</a>
 </p>
 
 ## Giới thiệu
@@ -27,11 +27,11 @@
 
 ## Cài từ DMG
 
-1. Tải tệp **MirrorGiaCay-3.6.dmg** theo liên kết ở đầu trang và mở tệp.
-2. Kéo **MirrorGiaCay** vào thư mục **Applications**.
+1. Tải tệp **MirrorGiaCay-3.7.dmg** theo liên kết ở đầu trang và mở tệp.
+2. Thoát **MirrorGiaCay** nếu ứng dụng đang chạy. Kéo bản mới vào thư mục **Applications** và chọn **Thay thế** nếu được hỏi.
 3. Đóng cửa sổ cài đặt, tháo ổ đĩa ảo và mở **MirrorGiaCay** từ thư mục Ứng dụng.
 
-Bản 3.6 được ký bằng chứng chỉ Apple Development và chưa được Apple công chứng. macOS có thể cảnh báo hoặc chặn khi mở tệp. Bạn có thể đối chiếu mã SHA-256 với mã trên trang phát hành trước khi cài.
+Bản 3.7 (25) được ký bằng chứng chỉ Apple Development và chưa được Apple công chứng. macOS có thể cảnh báo hoặc chặn khi mở tệp. Bạn có thể đối chiếu mã SHA-256 với mã trên trang phát hành trước khi cài.
 
 Mục **MirrorGiaCay → About MirrorGiaCay** mặc định dùng tiếng Anh. Chọn **Tiếng Việt** trong cửa sổ này để đọc phần giới thiệu và mở hướng dẫn tiếng Việt. Ứng dụng sẽ ghi nhớ lựa chọn.
 
@@ -62,7 +62,7 @@ Khi tự biên dịch, ứng dụng được ký cục bộ. Nếu đã có bả
 
 1. Chỉ cắm iPhone bạn muốn điều khiển, mở khóa và chọn **Tin cậy** nếu được hỏi. Xác nhận trên Mac nếu có yêu cầu.
 2. Trong MirrorGiaCay, chọn **Thiết bị → Kết nối qua Wi-Fi**. Nếu đang phản chiếu, nhấn **⌘K** để mở bảng điều khiển. Bấm **Bật Wi-Fi** nếu được hỏi. Bạn cũng có thể bật **Hiển thị iPhone này khi dùng Wi-Fi** trong phần đồng bộ của iPhone đó trên Mac rồi bấm **Áp dụng**.
-3. Giữ cáp đến khi điều khiển được. Rút cáp rồi thử cuộn trên iPhone bằng chuột hoặc bàn di của Mac.
+3. Giữ iPhone mở khóa và cắm cáp. Nếu MirrorGiaCay gửi công cụ nhà phát triển, hãy chờ iPhone xác nhận sau khi tiến độ đạt 100%. Thử cuộn từ Mac trước khi rút cáp.
 
 **Từ lần sau**, chỉ cần mở khóa iPhone đã ghép đôi và dùng chung mạng Wi-Fi với Mac để điều khiển không dây. Khi đổi iPhone hoặc Mac, hãy thiết lập lại cho cặp thiết bị mới.
 
@@ -73,6 +73,8 @@ Máy Mac có thể cần Internet để chuẩn bị công cụ nhà phát tri�
 ### USB
 
 Chọn **Để sau → Kết nối qua USB**, cắm cáp và mở khóa iPhone. macOS có thể yêu cầu quyền camera để nhận hình và quyền micrô để nhận âm thanh.
+
+Khi dữ liệu màu qua USB bị lỗi, MirrorGiaCay giữ khung hình tốt gần nhất. Nếu nhiều khung hình liên tiếp bị lỗi hoặc bị mất, ứng dụng sẽ mở lại riêng luồng hình, giữ kết nối âm thanh và điều khiển. Nếu hình vẫn đứng, nhấn **⌘R** để kết nối lại.
 
 ## Phím tắt
 
