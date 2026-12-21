@@ -869,7 +869,7 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
         }
         guard knownPhone != nil else {
             mirror.showEmptyState(symbol: "wifi", title: L("Looking for iPhone", "Đang tìm iPhone"),
-                                  detail: L("Unlock your paired iPhone on the same Wi-Fi. For a new phone, use USB once and tap Trust.", "Mở khóa iPhone đã ghép đôi và dùng cùng mạng Wi-Fi. Với máy mới, kết nối USB một lần rồi chọn Tin cậy."),
+                                  detail: ControlSetup.firstControlSetup,
                                   button: useCable, busy: true)
             return
         }
@@ -883,7 +883,7 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
                                   button: useCable, busy: true)
         case .needsCable:
             mirror.showEmptyState(symbol: "cable.connector", title: L("Set Up Wi-Fi", "Thiết lập Wi-Fi"),
-                                  detail: L("Pair with this Mac using a USB cable. Unlock your iPhone and tap Trust.", "Ghép đôi với máy Mac này bằng cáp USB. Mở khóa iPhone và chọn Tin cậy."),
+                                  detail: ControlSetup.firstControlSetup,
                                   button: useCable, busy: true)
         case .developerModeOff:
             mirror.showEmptyState(symbol: "iphone", title: ControlSetup.developerMode.title,

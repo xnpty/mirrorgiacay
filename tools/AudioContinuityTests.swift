@@ -69,10 +69,15 @@ enum AudioContinuityTests {
     }
 
     static func testCompressedAudio() throws {
-        for kind: UInt8 in [4, 8] {
-            let format = AirPlayAudioFormat(compressionType: kind, sampleRate: 44_100, framesPerPacket: 0)!
+        // Drive one real player across system audio, video and a return to
+        // system audio. Its output device stays at 48 kHz throughout.
+        let player = AudioPlaybackEngine()
+        try player.renderOffline(rate: 48_000)
+        let session: UInt64 = 19
+        for (kind, hz): (UInt8, UInt32) in [(8, 44_100), (4, 48_000), (8, 48_000), (4, 44_100)] {
+            let format = AirPlayAudioFormat(compressionType: kind, sampleRate: hz, framesPerPacket: 0)!
             let length = format.framesPerPacket
-            let source = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)!
+            let source = AVAudioFormat(standardFormatWithSampleRate: Double(hz), channels: 2)!
             var description = format.streamDescription
             guard let encoded = AVAudioFormat(streamDescription: &description),
                   let encoder = AVAudioConverter(from: source, to: encoded)
@@ -82,6 +87,7 @@ enum AudioContinuityTests {
             let pcm = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 4_096)!
             var cursor = 0
             var accepted = 0
+            player.configure(sessionID: session, format: format)
             for index in 0..<120 {
                 let packet = AVAudioCompressedBuffer(format: encoded, packetCapacity: 1,
                                                     maximumPacketSize: max(4_096, encoder.maximumOutputPacketSize))
@@ -90,7 +96,7 @@ enum AudioContinuityTests {
                     let n = min(pcm.frameCapacity, requested)
                     pcm.frameLength = n
                     for i in 0..<Int(n) {
-                        let t = Double(cursor+i)/44_100.0
+                        let t = Double(cursor+i)/Double(hz)
                         pcm.floatChannelData![0][i] = Float(sin(t * 2 * Double.pi * 440) * 0.5)
                         pcm.floatChannelData![1][i] = Float(cos(t * 2 * Double.pi * 660) * 0.5)
                     }
@@ -101,6 +107,9 @@ enum AudioContinuityTests {
                 if let error { throw error }
                 precondition(status == .haveData && packet.packetCount == 1 && packet.byteLength > 0)
                 let data = Data(bytes: packet.data, count: Int(packet.byteLength))
+                if index < 12 {
+                    player.enqueue(sessionID: session, packet: data, sampleTime: UInt32(index) * length)
+                }
                 guard let decoded = decoder.decode(data) else { continue }
                 if index > 8 {
                     precondition(decoded.frameLength == length, "unexpected frame count \(decoded.frameLength), expected \(length)")
@@ -112,8 +121,22 @@ enum AudioContinuityTests {
                 }
             }
             precondition(accepted == 111)
-            print("PASS   \(kind == 8 ? "AAC-ELD" : "AAC-LC") at 44.1 kHz, \(length) samples, continuous compressed stereo")
+            precondition(player.liveForTesting(session), "player did not resume for codec \(kind) at \(hz) Hz")
+            _ = try player.renderForTesting(2048)
+            let mix = try player.renderForTesting(2048)
+            for ch in 0...1 {
+                let samples = UnsafeBufferPointer(start: mix.floatChannelData![ch], count: Int(mix.frameLength))
+                precondition(samples.allSatisfy { $0.isFinite } && samples.contains { abs($0) > 0.05 },
+                             "silent output after changing codec or rate")
+            }
+            if hz == 48_000 && kind == 4 {
+                player.endSession(sessionID: session)
+                precondition(!player.liveForTesting(session), "audio pause releases the decoder")
+            }
+            print("PASS   \(kind == 8 ? "AAC-ELD" : "AAC-LC") at \(hz) Hz, \(length) samples, decoded and rendered stereo")
         }
+        player.endSession(sessionID: session)
+        player.drainForTesting()
     }
 
     static func testPlayer() throws {

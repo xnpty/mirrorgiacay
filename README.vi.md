@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v2.3.4/MirrorGiaCay-2.3.4.dmg">Tải MirrorGiaCay 2.3.4 (23) cho Mac</a></strong>
-  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v2.3.4">Thông tin bản phát hành</a>
+  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v3.6/MirrorGiaCay-3.6.dmg">Tải MirrorGiaCay 3.6 (24) cho Mac</a></strong>
+  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v3.6">Thông tin bản phát hành</a>
 </p>
 
 ## Giới thiệu
@@ -27,11 +27,11 @@
 
 ## Cài từ DMG
 
-1. Tải tệp **MirrorGiaCay-2.3.4.dmg** theo liên kết ở đầu trang và mở tệp.
+1. Tải tệp **MirrorGiaCay-3.6.dmg** theo liên kết ở đầu trang và mở tệp.
 2. Kéo **MirrorGiaCay** vào thư mục **Applications**.
 3. Đóng cửa sổ cài đặt, tháo ổ đĩa ảo và mở **MirrorGiaCay** từ thư mục Ứng dụng.
 
-Bản 2.3.4 được ký bằng chứng chỉ Apple Development và chưa được Apple công chứng. macOS có thể cảnh báo hoặc chặn khi mở tệp. Bạn có thể đối chiếu mã SHA-256 với mã trên trang phát hành trước khi cài.
+Bản 3.6 được ký bằng chứng chỉ Apple Development và chưa được Apple công chứng. macOS có thể cảnh báo hoặc chặn khi mở tệp. Bạn có thể đối chiếu mã SHA-256 với mã trên trang phát hành trước khi cài.
 
 Mục **MirrorGiaCay → About MirrorGiaCay** mặc định dùng tiếng Anh. Chọn **Tiếng Việt** trong cửa sổ này để đọc phần giới thiệu và mở hướng dẫn tiếng Việt. Ứng dụng sẽ ghi nhớ lựa chọn.
 
@@ -56,13 +56,17 @@ Khi tự biên dịch, ứng dụng được ký cục bộ. Nếu đã có bả
 2. Chọn **Bật AirPlay** hoặc nhấn **⌘5** trên Mac. Cho phép truy cập mạng cục bộ khi macOS hỏi.
 3. Trên iPhone, mở **Trung tâm điều khiển → Phản chiếu màn hình** rồi chọn tên **MirrorGiaCay-…** trùng với tên hiển thị trên Mac. Nếu được hỏi, nhập mã hiện trên Mac vào iPhone.
 
-### Thiết lập điều khiển cho từng iPhone
+### Điều khiển không dây
 
-AirPlay truyền hình và tiếng. Chuột và bàn phím dùng một kết nối riêng đã ghép đôi. Để dùng tính năng điều khiển tích hợp, iPhone cần chạy iOS 17 trở lên, đang mở khóa và đã bật **Chế độ nhà phát triển** trong **Cài đặt → Quyền riêng tư & Bảo mật**. Khởi động lại và xác nhận nếu được yêu cầu.
+**Lần đầu dùng trên máy Mac này, hãy cắm từng iPhone qua USB một lần để thiết lập điều khiển không dây.** Nếu chỉ xem hình và nghe tiếng qua AirPlay, bạn có thể bỏ qua bước USB.
 
-1. Nếu iPhone đã ghép đôi với máy Mac này qua Wi-Fi, bạn có thể dùng luôn mà không cần cáp. Khi hình đã hiện, nhấn **⌘K** để xem bước thiết lập còn thiếu.
-2. Với iPhone mới chạy iOS 27 trở lên, chọn **Ghép đôi không dây** nếu máy Mac có tùy chọn này. Chọn **+ → Ghép đôi thiết bị ở gần** rồi xác nhận trên iPhone. Nếu chưa có tùy chọn này, hãy cắm đúng iPhone qua USB một lần, mở khóa và chọn **Tin cậy**.
-3. Nếu chỉ điều khiển được khi cắm cáp, giữ kết nối USB và chọn **Bật Wi-Fi** trong bảng điều khiển. Bạn cũng có thể bật **Hiển thị iPhone này khi dùng Wi-Fi** trong phần đồng bộ của iPhone đó trên Mac rồi bấm **Áp dụng**. Khi đã kết nối qua Wi-Fi, bạn có thể rút cáp.
+1. Chỉ cắm iPhone bạn muốn điều khiển, mở khóa và chọn **Tin cậy** nếu được hỏi. Xác nhận trên Mac nếu có yêu cầu.
+2. Trong MirrorGiaCay, chọn **Thiết bị → Kết nối qua Wi-Fi**. Nếu đang phản chiếu, nhấn **⌘K** để mở bảng điều khiển. Bấm **Bật Wi-Fi** nếu được hỏi. Bạn cũng có thể bật **Hiển thị iPhone này khi dùng Wi-Fi** trong phần đồng bộ của iPhone đó trên Mac rồi bấm **Áp dụng**.
+3. Giữ cáp đến khi điều khiển được. Rút cáp rồi thử cuộn trên iPhone bằng chuột hoặc bàn di của Mac.
+
+**Từ lần sau**, chỉ cần mở khóa iPhone đã ghép đôi và dùng chung mạng Wi-Fi với Mac để điều khiển không dây. Khi đổi iPhone hoặc Mac, hãy thiết lập lại cho cặp thiết bị mới.
+
+Để dùng tính năng điều khiển tích hợp, iPhone cần chạy iOS 17 trở lên và bật **Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển**. Khởi động lại và xác nhận nếu được yêu cầu. Nếu Mac có tùy chọn **Ghép đôi không dây** cho iOS 27 trở lên, bạn cũng có thể chọn **+ → Ghép đôi thiết bị ở gần** rồi xác nhận trên iPhone.
 
 Máy Mac có thể cần Internet để chuẩn bị công cụ nhà phát triển cho từng iPhone. Bạn vẫn xem được video trong lúc chờ hoặc có thể chọn **Chỉ xem**. Ứng dụng tự kết nối lại với đúng iPhone đã ghép đôi đang gửi hình.
 
@@ -87,7 +91,8 @@ Bấm vào ô nhập trên iPhone rồi gõ bằng bàn phím Mac nếu thiết 
 
 ## Khi gặp sự cố
 
-- **iPhone thứ hai có hình nhưng không bấm được.** Kiểm tra phiên bản **2.3.4 (23)** trong **About MirrorGiaCay**. Chỉ cắm USB cho iPhone đó, chọn **Thiết bị → Kết nối qua Wi-Fi** rồi bấm **Bật Wi-Fi**. Nếu AirPlay đang chiếu, nhấn **⌘K** để thấy nút này. Thử cuộn trang rồi rút cáp. Xem thêm [cách thiết lập Wi-Fi trên Mac](https://support.apple.com/vi-vn/102471).
+- **iPhone thứ hai có hình nhưng không bấm được.** Mỗi iPhone cần [thiết lập điều khiển không dây](#điều-khiển-không-dây) riêng. Cắm USB cho iPhone đó, nhấn **⌘K** khi đang phản chiếu rồi bấm **Bật Wi-Fi** nếu được hỏi. Xem thêm [cách thiết lập Wi-Fi trên Mac](https://support.apple.com/vi-vn/102471).
+- **Video báo lỗi phát.** Bật [Phản chiếu màn hình trong Trung tâm điều khiển](https://support.apple.com/vi-vn/102661) trên iPhone rồi mở video. MirrorGiaCay nhận hình và tiếng từ màn hình iPhone. Nút AirPlay trong trình phát có thể yêu cầu Mac phát video trực tiếp, chế độ mà MirrorGiaCay chưa hỗ trợ.
 - **Nhạc và hình cùng khựng.** Nếu ở gần bộ phát, hãy thử cho cả hai máy dùng chung mạng Wi-Fi 5 GHz. MirrorGiaCay đệm âm thanh riêng để nhạc vẫn phát khi dữ liệu đến trễ trong thời gian ngắn. Mạng gián đoạn lâu vẫn có thể làm nhạc ngắt.
 - **Chữ nhỏ bị mờ.** Thử **Xem → Khớp điểm ảnh màn hình**. Nếu muốn nét chữ rõ hơn, chọn **Xem → Độ nét → Rất nét**.
 - **Hình chậm hoặc thiếu tiếng qua Wi-Fi.** Nhấn **⌘5** và kiểm tra đúng tên bộ thu đã được chọn trên iPhone. Chế độ ảnh tương thích có thể chậm và không truyền âm thanh.

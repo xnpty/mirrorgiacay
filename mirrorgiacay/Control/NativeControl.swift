@@ -82,9 +82,22 @@ final class NativeControl: ControlBackend {
     private let moves = PendingTouchMoves()
     private var stopped = false
 
-    /// The keyboard needs a screen stream running on the iPhone (it shows as screen sharing and blocks the phone's
-    /// camera and microphone), so it is opened on the first key and closed this long after the last one.
-    static let keyboardIdleSeconds: TimeInterval = 20
+    /// The keyboard can borrow a live preview. When AirPlay provides video
+    /// it owns a temporary CoreDevice stream only while the user is typing.
+    static func keyboardIdleSeconds(airPlay: Bool) -> TimeInterval { airPlay ? 2 : 20 }
+
+    static func endsTyping(_ message: [String: Any]) -> Bool {
+        switch message["op"] as? String {
+        case "up", "path", "button", "doubleHome": return true
+        case "key": return ["enter", "escape"].contains(message["name"] as? String ?? "")
+        case "typekey":
+            guard let usage = (message["usage"] as? NSNumber)?.intValue else { return false }
+            return [0x28, 0x29, 0x58].contains(usage)
+        default: return false
+        }
+    }
+
+    private let keyboardCleanup = DispatchGroup()
     private var keyboard: VirtualKeyboard?
     private var keyboardUnavailable = false
     var deviceOSMajor: Int? {
@@ -205,12 +218,15 @@ final class NativeControl: ControlBackend {
         lock.unlock()
         isRunning = false
         if let quitObserver { NotificationCenter.default.removeObserver(quitObserver) }
-        queue.async {
+        queue.async { [keyboardCleanup] in
             keyboard?.close()
             spare?.close()
             hid?.close()
             pasteboard?.close()
-            if ownsDevice { device?.close() }
+            if ownsDevice {
+                _ = keyboardCleanup.wait(timeout: .now() + 3.5)
+                device?.close()
+            }
         }
     }
 
@@ -218,6 +234,7 @@ final class NativeControl: ControlBackend {
     private func closeKeyboardNow() {
         lock.lock(); let keyboard = self.keyboard; self.keyboard = nil; lock.unlock()
         keyboard?.close()
+        _ = keyboardCleanup.wait(timeout: .now() + 3.5)
     }
 
     private func lost(_ reason: String) {
@@ -390,6 +407,9 @@ final class NativeControl: ControlBackend {
         default:
             throw NativeError("unknown op \(op)")
         }
+        if device.isWiFi && !device.hasDisplayStream && Self.endsTyping(message) {
+            releaseKeyboard(device)
+        }
         return nil
     }
 
@@ -460,9 +480,14 @@ final class NativeControl: ControlBackend {
         guard supportsDirectTyping else { throw NativeError("Direct typing is unavailable. Use ⌘V to copy text to iPhone.") }
         lock.lock(); var keyboard = self.keyboard; lock.unlock()
         if keyboard == nil || !keyboard!.isOpen {
+            keyboardCleanup.wait()
             keyboard?.close()
             let started = CACurrentMediaTime()
-            lock.lock(); let spare = spareKeyboard; spareKeyboard = nil; lock.unlock()
+            lock.lock()
+            guard !stopped, self.device === device else { lock.unlock(); throw NativeError("control is not connected") }
+            let spare = spareKeyboard
+            spareKeyboard = nil
+            lock.unlock()
             do {
                 keyboard = try VirtualKeyboard(device: device, connections: spare, startsStream: !device.hasDisplayStream)
             } catch {
@@ -474,21 +499,39 @@ final class NativeControl: ControlBackend {
             }
             let steps = keyboard!.timings.map { String(format: "%@ %.2f", $0.0, $0.1) }.joined(separator: ", ")
             Log.info(String(format: "native keyboard ready in %.2fs (%@, then settling)", CACurrentMediaTime() - started, steps))
-            lock.lock(); self.keyboard = keyboard; lock.unlock()
+            lock.lock()
+            guard !stopped, self.device === device else {
+                lock.unlock()
+                keyboard?.close()
+                throw NativeError("control is not connected")
+            }
+            self.keyboard = keyboard
+            lock.unlock()
         }
         lock.lock(); keyboardGeneration += 1; let generation = keyboardGeneration; lock.unlock()
-        queue.asyncAfter(deadline: .now() + Self.keyboardIdleSeconds) { [weak self] in
-            guard let self else { return }
-            self.lock.lock()
-            let idle = self.keyboardGeneration == generation ? self.keyboard : nil
-            if idle != nil { self.keyboard = nil }
-            self.lock.unlock()
-            if let idle {
-                idle.close()
-                Log.info("native keyboard closed after \(Int(Self.keyboardIdleSeconds))s without typing")
-                self.prepareKeyboard(device)
-            }
+        let idle = Self.keyboardIdleSeconds(airPlay: device.isWiFi && !device.hasDisplayStream)
+        queue.asyncAfter(deadline: .now() + idle) { [weak self, weak device] in
+            guard let self, let device else { return }
+            self.releaseKeyboard(device, ifGeneration: generation)
         }
         return keyboard!
+    }
+
+    /// Touch input uses its own connection. Don't hold up the next touch
+    /// while the phone acknowledges the end of the keyboard's screen stream.
+    private func releaseKeyboard(_ device: NativeDevice, ifGeneration: Int? = nil) {
+        lock.lock()
+        guard self.device === device, let idle = keyboard,
+              ifGeneration == nil || ifGeneration == keyboardGeneration else { lock.unlock(); return }
+        keyboard = nil
+        keyboardGeneration += 1
+        keyboardCleanup.enter()
+        lock.unlock()
+        warmQueue.async { [weak self, keyboardCleanup] in
+            defer { keyboardCleanup.leave() }
+            idle.close()
+            Log.info("native keyboard released its display connection")
+            self?.prepareKeyboard(device)
+        }
     }
 }

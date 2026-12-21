@@ -107,6 +107,8 @@ private enum MirrorUITests {
         check(UpdateChecker.latestReleasePage.absoluteString == "https://github.com/\(project)/releases/latest", "release link")
         check(UpdateChecker.isNewer("v2.3.4", than: "1.0.0") && UpdateChecker.isNewer("2.3.4", than: "2.0.0") &&
               !UpdateChecker.isNewer("v2.3.4", than: "2.3.4"), "release update and equal-tag comparison")
+        check(UpdateChecker.isNewer("v3.6", than: "2.3.4") && !UpdateChecker.isNewer("v3.6.0", than: "3.6"),
+              "two-component release tag updates an older version exactly once")
         let edit = main.item(withTitle: L("Edit", "Sửa"))?.submenu
         let compose = edit?.items.first { $0.action == #selector(MirrorWindowController.composeText) }
         check(compose?.keyEquivalent == "t" && compose?.isHidden == true && compose?.target === controller,
@@ -213,6 +215,36 @@ private enum MirrorUITests {
         visibleButtons().first?.performClick(nil)
         check(!receiver.active && !receiver.streaming, "stop from panel")
         print("Checked AirPlay permission, retry, pairing instructions and stop")
+    }
+
+    static func testPlaybackHandoff() {
+        let sender = Data([192, 0, 2, 4])
+        let different = Data([192, 0, 2, 7])
+        for input in [true, false] {
+            for live in [true, false] {
+                for host in [sender, different] {
+                    let reuse = WirelessSession.canAdoptSender(sender, host: host, hasInput: input, hasLivePreview: live)
+                    check(reuse == (host == sender && input && !live), "airplay handoff only retains an idle screen connection")
+                }
+            }
+        }
+        check(!WirelessSession.canAdoptSender(Data(), host: Data(), hasInput: true, hasLivePreview: false),
+              "an unknown sender cannot take over input")
+        for key in ["enter", "escape"] {
+            check(NativeControl.endsTyping(["op": "key", "name": key]), "release stream after \(key)")
+        }
+        for key in [0x28, 0x29, 0x58] {
+            check(NativeControl.endsTyping(["op": "typekey", "usage": UInt8(key)]), "physical commit key \(key)")
+        }
+        for op in ["up", "path", "button", "doubleHome"] {
+            check(NativeControl.endsTyping(["op": op]), "release keyboard after \(op)")
+        }
+        for op in ["down", "move", "ping", "display", "typekey", "type", "paste", "key"] {
+            check(!NativeControl.endsTyping(["op": op, "usage": 4, "name": "backspace"]), "preserve keyboard during \(op)")
+        }
+        check(NativeControl.keyboardIdleSeconds(airPlay: false) == 20 &&
+              NativeControl.keyboardIdleSeconds(airPlay: true) <= 2, "only shorten AirPlay keyboard stream")
+        print("Checked AirPlay handoff, preview retirement and temporary keyboard capture")
     }
 
     static func testPhoneSwitching() {
@@ -548,8 +580,17 @@ private enum MirrorUITests {
             }
             root.layoutSubtreeIfNeeded()
             check(root.bounds.size == CGSize(width: 640, height: 680), "welcome size")
-            check(root.subviews.compactMap { $0 as? NSTextField }.count == 7, "title and three welcome rows")
-            check(all(root, NSImageView.self).filter { $0.image != nil }.count == 3, "welcome symbols")
+            let labels = root.subviews.compactMap { $0 as? NSTextField }
+            check(labels.count == 9, "title and four welcome rows")
+            check(labels.contains { $0.stringValue.contains("USB") && $0.stringValue.contains("Wi-Fi") &&
+                $0.stringValue.contains(L("Trust", "Tin cậy")) }, "first USB pairing visible on welcome page")
+            for label in labels where label.maximumNumberOfLines == 2 {
+                let measured = (label.stringValue as NSString).boundingRect(
+                    with: CGSize(width: label.bounds.width - 4, height: 200), options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: [.font: label.font!])
+                check(measured.height <= label.bounds.height, "welcome instructions fit: \(label.stringValue)")
+            }
+            check(all(root, NSImageView.self).filter { $0.image != nil }.count == 4, "welcome symbols")
             let buttons = all(root, NSButton.self)
             check(buttons.count == 3, "link and two actions")
             if choice { save(root.superview ?? root, name: "Welcome") }
@@ -1019,6 +1060,7 @@ private enum MirrorUITests {
         }
         testAbout()
         testControlStates()
+        testPlaybackHandoff()
         testPhoneSwitching()
         testGeometry()
         testWiFiFrames()

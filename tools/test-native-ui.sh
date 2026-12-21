@@ -13,6 +13,10 @@ if [[ -f "$lib/libAirPlayLink.dylib" ]]; then
     air=(-I "$lib" -L "$lib" -lAirPlayLink -Xlinker -rpath -Xlinker "$lib")
     clang -O2 -I"$lib" -I"$lib/../Source/AirPlay" -Wl,-dead_strip tools/AudioReorderTests.c -o "$dir/reorder"
     "$dir/reorder"
+    clang -O2 -Wno-format -Wno-deprecated-declarations -I"$lib" -I"$lib/../Source/AirPlay" \
+        -I"$lib/../Source/AirPlay/plist" -L"$lib" -lAirPlayLink -Wl,-rpath,"$lib" -Wl,-dead_strip \
+        tools/PlaybackSessionTests.c -o "$dir/playback"
+    "$dir/playback"
     swiftc $opts -O -D MIRRORGIACAY_AUDIO_TESTS -parse-as-library tools/AudioContinuityTests.swift \
         Receiver/AudioContinuity.swift "$lib"/{AirPlayAudioFormat,AudioPacketDecoder,AudioPlaybackEngine}.swift -o "$dir/audio"
     "$dir/audio"

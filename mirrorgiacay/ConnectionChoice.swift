@@ -20,7 +20,8 @@ enum Connection: String {
     var detail: String {
         switch self {
         case .cable: return "Plug the iPhone into this Mac. The sharpest picture and the quickest touch."
-        case .wifi: return "No cable. The iPhone and this Mac on the same Wi-Fi network."
+        case .wifi: return L("Use USB once to set up control. Then use the same Wi-Fi network.",
+                             "Cắm USB lần đầu để thiết lập điều khiển. Sau đó dùng chung mạng Wi-Fi.")
         }
     }
     var tint: NSColor { self == .cable ? .systemIndigo : .systemBlue }
@@ -216,8 +217,8 @@ final class ConnectionChooser: NSView {
         heading.alignment = .center
         heading.setContentCompressionResistancePriority(.init(480), for: .horizontal)
         if UserDefaults.standard.string(forKey: "wifiPhoneUDID") == nil {
-            detail.stringValue = L("Unlock your iPhone and join the same\nWi-Fi network, or connect with USB.",
-                                   "Mở khóa iPhone và dùng chung mạng\nWi-Fi hoặc kết nối qua USB.")
+            detail.stringValue = L("For wireless control, connect by USB once and tap Trust. Next time, use Wi-Fi.",
+                                   "Lần đầu, cắm USB và chọn Tin cậy. Từ lần sau, điều khiển qua Wi-Fi.")
         } else {
             detail.stringValue = L("Unlock your iPhone and keep it near this Mac.", "Mở khóa iPhone và để gần máy Mac này.")
         }

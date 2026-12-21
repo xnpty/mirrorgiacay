@@ -62,6 +62,8 @@ patch -s -d "$out" -p1 < "$PWD/Receiver/AudioOutput.patch"
 sed -i '' '/private let queue = DispatchQueue/s/label: "[^"]*"/label: "local.mirrorgiacay.audio"/' "$out/AudioPlaybackEngine.swift"
 patch -s -d "$out" -p1 < "$PWD/Receiver/Sender.patch"
 patch -s -d "$out" -p1 < "$PWD/Receiver/AudioTransport.patch"
+cp -f "$dep/AirPlay"/{dnssdint,raop_handlers}.h "$out/"
+patch -s -d "$out" -p1 < "$PWD/Receiver/Playback.patch"
 mkdir -p "$out/Video"
 cp -f "$dep"/Video/*.swift "$out/Video/"
 patch -s -d "$out/Video" -p1 < "$PWD/Receiver/CompleteFrames.patch"
@@ -69,6 +71,7 @@ patch -s -d "$out/Video" -p1 < "$PWD/Receiver/CompleteFrames.patch"
 # Use a square ceiling so a portrait phone has the same long-side budget
 # as landscape. The sender chooses the actual picture size and aspect ratio.
 sed -i '' -e 's/raop_set_plist(_raop, "height", 1080);/raop_set_plist(_raop, "height", 1920);/' \
+    -e 's/raop_set_log_level(_raop, LOGGER_DEBUG);/raop_set_log_level(_raop, LOGGER_ERR);/' \
     -e '/NSURL \*appSupportURL = /s/@"[^"]*" isDirectory:YES/@"mirrorgiacay" isDirectory:YES/' \
     -e 's/Bonjour\/AWDL service registration failed/Bonjour service registration failed/' \
     -e 's/NSLog(@"\[AirPlay\] %@", message);/if (level <= LOGGER_ERR) NSLog(@"[AirPlay] receiver error");/' \

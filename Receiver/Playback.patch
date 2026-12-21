@@ -1,0 +1,203 @@
+--- a/raop_rtp.c
++++ b/raop_rtp.c
+@@ -553,0 +554,5 @@
++        /* A repeated SETUP must report the already-bound receiver ports. */
++        if (raop_rtp->running) {
++            *control_lport = raop_rtp->control_lport;
++            *data_lport = raop_rtp->data_lport;
++        }
+--- a/raop_rtp_mirror.c
++++ b/raop_rtp_mirror.c
+@@ -656 +655,0 @@
+-    raop_rtp_mirror->show_client_FPS_data = show_client_FPS_data;
+@@ -659,0 +659,3 @@
++        if (raop_rtp_mirror->running) {
++            *mirror_data_lport = raop_rtp_mirror->mirror_data_lport;
++        }
+@@ -663,0 +666 @@
++    raop_rtp_mirror->show_client_FPS_data = show_client_FPS_data;
+@@ -681,0 +685,8 @@
++}
++
++bool mgc_mirror_running(raop_rtp_mirror_t *stream) {
++    if (!stream) return false;
++    MUTEX_LOCK(stream->run_mutex);
++    bool live = stream->running;
++    MUTEX_UNLOCK(stream->run_mutex);
++    return live;
+--- a/dnssdint.h
++++ b/dnssdint.h
+@@ -10 +10,2 @@
+-#define RAOP_FT "0x5A7FFEE6"
++/* Screen and audio are supported. No standalone video player or HLS. */
++#define RAOP_FT "0x5A7FFEE2"
+@@ -23 +24 @@
+-#define AIRPLAY_FEATURES "0x5A7FFEE6"
++#define AIRPLAY_FEATURES RAOP_FT
+--- a/raop_handlers.h
++++ b/raop_handlers.h
+@@ -60 +60 @@
+-    plist_t features_node = plist_new_uint((uint64_t) 0x5A7FFEE6);
++    plist_t features_node = plist_new_uint(strtoull(AIRPLAY_FEATURES, NULL, 0));
+@@ -546,0 +547,10 @@
++extern bool mgc_mirror_running(raop_rtp_mirror_t *stream);
++
++/* Subsequent SETUPs can omit fields. Never reuse another field's value. */
++static uint64_t mgc_stream_uint(plist_t stream, const char *key) {
++    plist_t field = PLIST_IS_DICT(stream) ? plist_dict_get_item(stream, key) : NULL;
++    uint64_t value = 0;
++    if (PLIST_IS_UINT(field)) plist_get_uint_val(field, &value);
++    return value;
++}
++
+@@ -681,3 +691 @@
+-            plist_t req_stream_type_node = plist_dict_get_item(req_stream_node, "type");
+-            uint64_t type;
+-            plist_get_uint_val(req_stream_type_node, &type);
++            uint64_t type = mgc_stream_uint(req_stream_node, "type");
+@@ -691,2 +699 @@
+-                    uint64_t stream_connection_id;
+-                    plist_get_uint_val(stream_id_node, &stream_connection_id);
++                    uint64_t stream_connection_id = mgc_stream_uint(req_stream_node, "streamConnectionID");
+@@ -695 +702,6 @@
+-                    if (conn->raop_rtp_mirror) {
++                    if (mgc_mirror_running(conn->raop_rtp_mirror)) {
++                        /* An in-flight screen stream keeps its state across retries. */
++                        raop_rtp_start_mirror(conn->raop_rtp_mirror, use_udp, &dport, conn->raop->clientFPSdata);
++                    } else if (conn->raop_rtp_mirror && PLIST_IS_UINT(stream_id_node)) {
++                        /* Reap a worker that the sender already closed before reopening the transport. */
++                        raop_rtp_mirror_stop(conn->raop_rtp_mirror);
+@@ -719,7 +731,2 @@
+-                    uint64_t uint_val = 0;
+-                    plist_t req_stream_control_port_node = plist_dict_get_item(req_stream_node, "controlPort");
+-                    plist_get_uint_val(req_stream_control_port_node, &uint_val);
+-                    //remote_cport = (unsigned short) uint_val;   /* must != 0 to activate audio resend requests, leave off till tested */
+-
+-                    if (conn->raop->callbacks.audio_get_format) {
+-		        /* get audio compression type */
++                    uint64_t codec = mgc_stream_uint(req_stream_node, "ct");
++                    if (conn->raop->callbacks.audio_get_format && codec > 0 && codec <= UINT8_MAX) {
+@@ -727,26 +734,18 @@
+-
+-                        plist_t req_stream_ct_node = plist_dict_get_item(req_stream_node, "ct");
+-                        plist_get_uint_val(req_stream_ct_node, &uint_val);
+-                        info.ct = (unsigned char) uint_val;
+-
+-                        plist_get_uint_val(plist_dict_get_item(req_stream_node, "sr"), &uint_val);
+-                        info.sr = (uint32_t) uint_val;
+-
+-                        plist_t req_stream_spf_node = plist_dict_get_item(req_stream_node, "spf");
+-                        plist_get_uint_val(req_stream_spf_node, &uint_val);
+-                        info.spf = (unsigned short) uint_val;
+-
+-                        plist_t req_stream_audio_format_node = plist_dict_get_item(req_stream_node, "audioFormat");
+-                        plist_get_uint_val(req_stream_audio_format_node, &info.audioFormat);
+-
+-
+-                        plist_t req_stream_is_media_node = plist_dict_get_item(req_stream_node, "isMedia");
+-                        if (req_stream_is_media_node) {
+-                            plist_get_bool_val(req_stream_is_media_node, &info.isMedia);
+-                        }
+-
+-                        plist_t req_stream_using_screen_node = plist_dict_get_item(req_stream_node, "usingScreen");
+-                        if (req_stream_using_screen_node) {
+-                            plist_get_bool_val(req_stream_using_screen_node, &info.usingScreen);
+-                        }
+-
++                        info.ct = (uint8_t)codec;
++                        uint64_t rate = mgc_stream_uint(req_stream_node, "sr");
++                        uint64_t frames = mgc_stream_uint(req_stream_node, "spf");
++                        if (rate <= UINT32_MAX) info.sr = (uint32_t)rate;
++                        if (frames <= UINT16_MAX) info.spf = (uint16_t)frames;
++                        info.audioFormat = mgc_stream_uint(req_stream_node, "audioFormat");
++                        plist_t media = plist_dict_get_item(req_stream_node, "isMedia");
++                        plist_t screen = plist_dict_get_item(req_stream_node, "usingScreen");
++                        if (PLIST_IS_BOOLEAN(media)) plist_get_bool_val(media, &info.isMedia);
++                        if (PLIST_IS_BOOLEAN(screen)) plist_get_bool_val(screen, &info.usingScreen);
++                        conn->mgc_audio_format = info;
++                        conn->mgc_resume_audio = false;
++                        conn->raop->callbacks.audio_get_format(conn->raop->callbacks.cls, &info, &conn->conn);
++                    } else if (conn->raop->callbacks.audio_get_format && !plist_dict_get_item(req_stream_node, "ct") &&
++                               conn->mgc_resume_audio && conn->mgc_audio_format.ct) {
++                        /* An audio-only pause closed the player. A port refresh can now resume it. */
++                        audio_format_info info = conn->mgc_audio_format;
++                        conn->mgc_resume_audio = false;
+@@ -756,0 +756 @@
++                        if (!raop_rtp_is_running(conn->raop_rtp)) raop_rtp_stop(conn->raop_rtp);
+@@ -786,0 +787,2 @@
++    if (req_root_node) plist_free(req_root_node);
++    plist_free(res_root_node);
+--- a/raop.c
++++ b/raop.c
+@@ -85,0 +86,2 @@
++    audio_format_info mgc_audio_format;
++    bool mgc_resume_audio;
+@@ -212,0 +215,12 @@
++    /* Some senders probe the direct media endpoints on a second HTTP
++     * connection without CSeq. A false success leaves the sender waiting
++     * for playback that will never start. Do not alter either RTP stream. */
++    if (method && url &&
++        ((!strcmp(method, "POST") && (!strcmp(url, "/play") || !strncmp(url, "/play?", 6))) ||
++         (!strcmp(method, "GET") && (!strcmp(url, "/playback-info") || !strncmp(url, "/playback-info?", 15))))) {
++        *response = http_response_init(cseq ? "RTSP/1.0" : "HTTP/1.1", 501, "Not Implemented");
++        if (cseq) http_response_add_header(*response, "CSeq", cseq);
++        http_response_add_header(*response, "Content-Length", "0");
++        http_response_finish(*response, NULL, 0);
++        return;
++    }
+@@ -218 +232,2 @@
+-    http_request_get_header_string(request, &header_str);
++    bool trace = logger_get_level(conn->raop->logger) >= LOGGER_DEBUG;
++    if (trace) http_request_get_header_string(request, &header_str);
+@@ -231 +246 @@
+-                    char * plist_xml;
++                    char *plist_xml = NULL;
+@@ -234 +249 @@
+-                    logger_log(conn->raop->logger, LOGGER_DEBUG, "%s", plist_xml);
++                    if (plist_xml) logger_log(conn->raop->logger, LOGGER_DEBUG, "%s", plist_xml);
+@@ -235,0 +251 @@
++                    if (req_root_node) plist_free(req_root_node);
+@@ -305,7 +321,2 @@
+-        plist_from_bin(data, data_len, &req_root_node);
+-        char * plist_xml;
+-        uint32_t plist_len;
+-        plist_to_xml(req_root_node, &plist_xml, &plist_len);
+-        logger_log(conn->raop->logger, LOGGER_DEBUG, "%s", plist_xml);
+-        free(plist_xml);
+-        plist_t req_streams_node = plist_dict_get_item(req_root_node, "streams");
++        if (data && data_len > 0) plist_from_bin(data, (uint32_t)data_len, &req_root_node);
++        plist_t req_streams_node = PLIST_IS_DICT(req_root_node) ? plist_dict_get_item(req_root_node, "streams") : NULL;
+@@ -318,2 +329 @@
+-                plist_t req_stream_type_node = plist_dict_get_item(req_stream_node, "type");
+-                plist_get_uint_val(req_stream_type_node, &val);
++                val = mgc_stream_uint(req_stream_node, "type");
+@@ -326,0 +337 @@
++        if (req_root_node) plist_free(req_root_node);
+@@ -332 +343,6 @@
+-        http_response_add_header(*response, "Connection", "close");
++        /* A player can stop audio and SETUP a new format on the same screen session. */
++        conn->mgc_resume_audio = teardown_96 && !teardown_110 && mgc_mirror_running(conn->raop_rtp_mirror);
++        if (!conn->mgc_resume_audio) {
++            conn->mgc_audio_format = (audio_format_info){0};
++            http_response_add_header(*response, "Connection", "close");
++        }
+@@ -339 +355,2 @@
+-        } else if (teardown_110) {
++        }
++        if (teardown_110) {
+@@ -344 +361 @@
+-        } else {
++        } else if (!teardown_96) {
+@@ -365,0 +383,4 @@
++    if (!trace) {
++        free(response_data);
++        return;
++    }
+@@ -384 +405 @@
+-                char * plist_xml;
++                char *plist_xml = NULL;
+@@ -387 +408 @@
+-                logger_log(conn->raop->logger, LOGGER_DEBUG, "%s", plist_xml);
++                if (plist_xml) logger_log(conn->raop->logger, LOGGER_DEBUG, "%s", plist_xml);
+@@ -388,0 +410 @@
++                if (res_root_node) plist_free(res_root_node);

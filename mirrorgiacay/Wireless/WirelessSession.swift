@@ -61,13 +61,19 @@ final class WirelessSession {
     private var otherVideo = false
     private var inputPeer: Data?
 
-    /// Continue an existing authenticated tunnel only when it belongs to the
-    /// current sender. Pin future reconnects to that sender as well.
+    /// The still-image reader can pause on the current tunnel. A live
+    /// CoreDevice stream continues capturing on the phone even if the Mac
+    /// discards every decoded frame. Retire it before reopening input alone.
+    static func canAdoptSender(_ peer: Data, host: Data, hasInput: Bool, hasLivePreview: Bool) -> Bool {
+        !peer.isEmpty && host == peer && hasInput && !hasLivePreview
+    }
+
     func adoptSender(_ peer: Data) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard running, let device = currentDevice, !device.tunnel.isClosed,
-              case .wifi(let address) = device.lockdown.link, address.host == peer,
-              device.has(IndigoHID.serviceName) else { return false }
+              case .wifi(let address) = device.lockdown.link,
+              Self.canAdoptSender(peer, host: address.host, hasInput: device.has(IndigoHID.serviceName),
+                                  hasLivePreview: video != nil || device.hasDisplayStream) else { return false }
         inputPeer = peer
         return true
     }
@@ -75,12 +81,18 @@ final class WirelessSession {
         get { lock.lock(); defer { lock.unlock() }; return otherVideo }
         set {
             lock.lock()
-            if otherVideo && !newValue { size = .zero; gotFrame = false; inputPeer = nil }
+            if otherVideo != newValue {
+                latest = nil
+                size = .zero
+                gotFrame = false
+                if !newValue { inputPeer = nil }
+            }
             otherVideo = newValue
             lock.unlock()
         }
     }
     private let queue = DispatchQueue(label: "local.mirrorgiacay.wifi", qos: .userInitiated)
+    private let closingPreview = DispatchGroup()
 
     var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return running }
 
@@ -95,7 +107,13 @@ final class WirelessSession {
         lock.unlock()
         publish(.searching(name: name), generation: mine)
         Log.info("Wi-Fi: looking for the iPhone")
-        queue.async { [weak self] in self?.loop(udid: udid, name: name, generation: mine) }
+        queue.async { [weak self] in
+            guard let self else { return }
+            // A stale stop request on the same phone must never race a new
+            // display stream opened by the keyboard or returning preview.
+            self.closingPreview.wait()
+            self.loop(udid: udid, name: name, generation: mine)
+        }
     }
 
     /// Stops the picture and closes the connection. Returns at once; the phone is told on a background queue.
@@ -107,11 +125,13 @@ final class WirelessSession {
         lastState = .off
         generation += 1
         let video = self.video, device = currentDevice
+        if video != nil { closingPreview.enter() }
         self.video = nil; currentDevice = nil; latest = nil; gotFrame = false; size = .zero
         lock.unlock()
 
         Log.info("Wi-Fi: stopped")
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [closingPreview] in
+            defer { if video != nil { closingPreview.leave() } }
             video?.stop()
             device?.close()
         }
@@ -129,6 +149,7 @@ final class WirelessSession {
         lock.unlock()
         video?.stop()
         device?.close()
+        _ = closingPreview.wait(timeout: .now() + 3.5)
     }
 
     private func current(_ generation: Int) -> Bool {
@@ -260,6 +281,7 @@ final class WirelessSession {
         // Touch over AirPlay needs no second display stream. If keyboard
         // input needs one, NativeControl starts it on the first key only.
         if externalVideo {
+            if device.canStreamKeyboard { VirtualKeyboard.stopLeftoverStream(device) }
             return try receiveImages(device, name: name, generation: generation, inputOnly: true)
         }
         let tunnelUp = CACurrentMediaTime()
@@ -289,7 +311,7 @@ final class WirelessSession {
             self?.frame(sample, image, arrived: arrived, name: name, from: device)
         }
         lock.lock()
-        let keep = running && self.generation == generation
+        let keep = running && self.generation == generation && !otherVideo
         if keep { self.video = video; currentDevice = device }
         lock.unlock()
         guard keep else { video.stop(); device.close(); return }
@@ -352,11 +374,15 @@ final class WirelessSession {
             if externalVideo {
                 // Do not queue another multi-megabyte image on the control
                 // tunnel. Release the image stream, retaining the paired device.
+                if images != nil || !started {
+                    // The AirPlay handoff can win the race with the first
+                    // still frame. Publish input readiness in either order.
+                    publish(.live(name: name), generation: generation)
+                }
                 images?.close()
                 images = nil
                 if !started {
                     started = true
-                    publish(.live(name: name), generation: generation)
                     DispatchQueue.main.async { if self.device === device { self.onDeviceChange?(device) } }
                 }
                 Thread.sleep(forTimeInterval: 0.06)
@@ -378,7 +404,7 @@ final class WirelessSession {
                 try autoreleasepool {
                     let (sample, image, arrival) = try images.next(discardOld: hidden)
                     hidden = false
-                    guard current(generation) else { return }
+                    guard current(generation), !externalVideo else { return }
                     frame(sample, image, arrived: arrival, name: name, from: device)
                     lastShown = CACurrentMediaTime()
                     if !started {
@@ -409,7 +435,7 @@ final class WirelessSession {
                        name: String, from device: NativeDevice) {
         let newSize = CGSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
         lock.lock()
-        guard running, currentDevice === device else { lock.unlock(); return }
+        guard running, currentDevice === device, !otherVideo else { lock.unlock(); return }
         let generation = self.generation
         let previous = newSize != size ? latest : nil
         latest = image
@@ -418,10 +444,7 @@ final class WirelessSession {
         let sizeChanged = newSize != size
         if sizeChanged { size = newSize }
         lock.unlock()
-        if externalVideo {
-            if first { publish(.live(name: name), generation: generation) }
-            return
-        }
+        guard !externalVideo else { return }
         onSampleBuffer?(sample)
         onFrame?(arrived, image)
         if sizeChanged {

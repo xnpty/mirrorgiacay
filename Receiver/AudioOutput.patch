@@ -100,7 +100,7 @@
 +            schedule(buffer, for: stream)
 +            if arrival - stream.lastReport >= 10 {
 +                let reserve = stream.reserve
-+                let summary = "\(reserve.queuedMS) ms queued, \(Int(stream.maxGapMS)) ms max input gap, " +
++                let summary = "\(stream.decoder.format.codec) \(stream.decoder.format.sampleRate) Hz, \(reserve.queuedMS) ms queued, \(Int(stream.maxGapMS)) ms max input gap, " +
 +                    "\(reserve.interruptions) refills, \(stream.repairs) short repairs, \(reserve.overflow) overflows"
 +                stream.lastReport = arrival
 +                stream.maxGapMS = 0

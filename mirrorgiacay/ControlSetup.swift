@@ -128,17 +128,23 @@ enum ControlSetup: Equatable {
         }
     }
 
+    static var firstControlSetup: String {
+        L("For each new iPhone, connect by USB once, unlock it and tap Trust. Click Turn On Wi-Fi if asked. Next time, use the same Wi-Fi without a cable.",
+          "Lần đầu với mỗi iPhone, cắm USB, mở khóa và chọn Tin cậy. Bấm Bật Wi-Fi nếu được hỏi. Từ lần sau, dùng chung mạng Wi-Fi để điều khiển không dây.")
+    }
+
     var detail: String {
         switch self {
         case .viewOnly:
             return L("Mouse and keyboard control is off. Click Enable Control or press ⌘K to turn it on.",
                      "Điều khiển bằng chuột và bàn phím đang tắt. Bấm Bật điều khiển hoặc nhấn ⌘K để bật.")
-        case .pair:
-            return L("Unlock your iPhone on the same Wi-Fi. If this Mac hasn’t paired with it yet, connect once by USB and tap Trust. AirPlay only carries video and sound.",
-                     "Mở khóa iPhone và dùng cùng mạng Wi-Fi. Nếu chưa ghép đôi với Mac này, hãy kết nối USB một lần rồi chọn Tin cậy. AirPlay chỉ truyền hình và tiếng.")
+        case .pair: return Self.firstControlSetup
+        case .notFound:
+            return L("AirPlay is connected. For control, connect this iPhone by USB once, unlock it and tap Trust. Click Turn On Wi-Fi to use it wirelessly next time.",
+                     "AirPlay đã kết nối. Lần đầu, cắm iPhone này qua USB, mở khóa và chọn Tin cậy. Bấm Bật Wi-Fi để lần sau điều khiển không dây.")
         case .wirelessPairing:
-            return L("For iOS 27 or later, click Pair Wirelessly, then + → Pair Nearby Device. Approve the pairing on iPhone. For older iOS, pair once by USB.",
-                     "Từ iOS 27, bấm Ghép đôi không dây, chọn + → Ghép đôi thiết bị ở gần và xác nhận trên iPhone. Với iOS cũ hơn, hãy ghép đôi qua USB một lần.")
+            return L("Connect by USB once and tap Trust for future Wi-Fi control. On iOS 27 or later, you can also choose Pair Wirelessly → + → Pair Nearby Device.",
+                     "Lần đầu, cắm USB và chọn Tin cậy để lần sau điều khiển qua Wi-Fi. Từ iOS 27, bạn cũng có thể chọn Ghép đôi không dây → + → Ghép đôi thiết bị ở gần.")
         case .preparing(let status): return status
         case .multiple:
             return L("Connect only the iPhone you’re mirroring to this Mac by USB. Unlock it and tap Trust if asked.",
@@ -150,16 +156,13 @@ enum ControlSetup: Equatable {
             return L("On iPhone, go to Settings → Privacy & Security → Developer Mode. Turn it on, restart and confirm. If it’s missing, connect by USB and unlock the iPhone.",
                      "Trên iPhone, mở Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển. Bật, khởi động lại và xác nhận. Nếu chưa thấy mục này, cắm USB và mở khóa iPhone.")
         case .enableWiFi:
-            return L("Connect only the iPhone on screen by USB. Turn on “Show this iPhone when on Wi-Fi” for that phone. Unplug once controls are ready.",
-                     "Chỉ cắm cáp USB cho iPhone đang chiếu. Bật “Hiển thị iPhone này khi dùng Wi-Fi” cho máy đó. Rút cáp khi đã điều khiển được.")
+            return L("Keep only this iPhone connected by USB. Click Turn On Wi-Fi, then unplug once control is ready. Next time, use Wi-Fi without a cable.",
+                     "Chỉ cắm USB cho iPhone đang chiếu. Bấm Bật Wi-Fi và rút cáp khi đã điều khiển được. Từ lần sau, bạn có thể điều khiển không dây.")
         case .enablingWiFi:
             return L("Keep your iPhone unlocked and connected by USB.", "Giữ iPhone mở khóa và kết nối qua USB.")
         case .searching:
             return L("Join the same Wi-Fi as this Mac and unlock your iPhone. Looking for a trusted connection to the phone on screen.",
                      "Dùng cùng mạng Wi-Fi với Mac và mở khóa iPhone. Đang tìm kết nối đã ghép đôi với đúng iPhone đang chiếu.")
-        case .notFound:
-            return L("AirPlay is connected. For control, unlock this iPhone, connect it by USB and tap Trust if asked. Enable “Show this iPhone when on Wi-Fi” for this phone.",
-                     "AirPlay đã kết nối. Để điều khiển, mở khóa iPhone đang chiếu, cắm USB và chọn Tin cậy nếu được hỏi. Bật “Hiển thị iPhone này khi dùng Wi-Fi” cho máy này.")
         case .connecting:
             return L("Keep the iPhone unlocked while this Mac connects the mouse and keyboard. Video and sound can continue.",
                      "Giữ iPhone mở khóa trong lúc máy Mac kết nối chuột và bàn phím. Bạn vẫn có thể xem và nghe.")

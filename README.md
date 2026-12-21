@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v2.3.4/MirrorGiaCay-2.3.4.dmg">Download MirrorGiaCay 2.3.4 (23) for Mac</a></strong>
-  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v2.3.4">Release notes</a>
+  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v3.6/MirrorGiaCay-3.6.dmg">Download MirrorGiaCay 3.6 (24) for Mac</a></strong>
+  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v3.6">Release notes</a>
 </p>
 
 ## About
@@ -27,11 +27,11 @@
 
 ## Install from the DMG
 
-1. Download **MirrorGiaCay-2.3.4.dmg** from the link above and open it.
+1. Download **MirrorGiaCay-3.6.dmg** from the link above and open it.
 2. Drag **MirrorGiaCay** into **Applications**.
 3. Close the installer window, eject the disk image and open **MirrorGiaCay** from Applications.
 
-Version 2.3.4 is signed with an Apple Development certificate and has not been notarized by Apple. macOS may show a warning or block the app. You can compare the file’s SHA-256 checksum with the release notes before installing.
+Version 3.6 is signed with an Apple Development certificate and has not been notarized by Apple. macOS may show a warning or block the app. You can compare the file’s SHA-256 checksum with the release notes before installing.
 
 **MirrorGiaCay → About MirrorGiaCay** opens in English by default. Select **Tiếng Việt** there to see the Vietnamese description and open the Vietnamese guide. The window remembers your choice.
 
@@ -56,13 +56,17 @@ Source builds use a local signature. If an app with the same bundle identifier i
 2. Select **Start AirPlay** or press **⌘5** on the Mac. Allow local network access when prompted.
 3. On your iPhone, open **Control Center → Screen Mirroring**. Select the **MirrorGiaCay-…** name shown on your Mac. If prompted, enter the code from the Mac on your iPhone.
 
-### Set up control for each iPhone
+### Wireless control
 
-AirPlay supplies the picture and sound. Mouse and keyboard input use a separate trusted connection. Built-in control requires iOS 17 or later, an unlocked iPhone and **Developer Mode** under **Settings → Privacy & Security**. Restart and confirm if asked.
+**First time on this Mac? Connect each new iPhone by USB once to set up wireless control.** AirPlay by itself carries video and sound. You can skip USB if you only want to watch and listen.
 
-1. If the iPhone already trusts this Mac over Wi-Fi, leave the cable disconnected. Press **⌘K** to see the current setup step while the picture plays.
-2. For a new iPhone running iOS 27 or later, use **Pair Wirelessly** if the Mac offers it. Choose **+ → Pair Nearby Device** and confirm the request on the iPhone. Otherwise, connect that iPhone by USB once, unlock it and tap **Trust**.
-3. If control only works over USB, keep that iPhone connected. Choose **Turn On Wi-Fi** in the control panel, or select **Show this iPhone when on Wi-Fi** in its sync settings on the Mac and click **Apply**. Once connected, unplug the cable.
+1. Connect only the iPhone you want to control, unlock it and tap **Trust** if asked. Confirm on the Mac too.
+2. In MirrorGiaCay, choose **Device → Connect over Wi-Fi**. If you are already mirroring, press **⌘K** to open the control panel. Click **Turn On Wi-Fi** if prompted. You can also enable **Show this iPhone when on Wi-Fi** in the phone’s sync settings on the Mac and click **Apply**.
+3. Keep the cable connected until control is ready. Unplug it and try scrolling from the Mac.
+
+**Next time**, unlock the paired iPhone and connect it to the same Wi-Fi network as this Mac. You can control it without plugging it in. Repeat the setup for each new iPhone or Mac.
+
+Built-in control requires iOS 17 or later and **Settings → Privacy & Security → Developer Mode** on iPhone. Restart and confirm if prompted. If this Mac also offers **Pair Wirelessly** for iOS 27 or later, you can choose **+ → Pair Nearby Device** there and confirm on the iPhone.
 
 The Mac may need internet access to prepare the developer tools for each iPhone. Keep watching while setup runs, or select **View Only**. Control automatically reconnects to the paired phone that is sending the picture.
 
@@ -87,7 +91,8 @@ Click an iPhone text field and start typing when direct input is supported. Typi
 
 ## Troubleshooting
 
-- **A second iPhone shows video but ignores clicks.** Check **About MirrorGiaCay** for **2.3.4 (23)**. Connect only that iPhone by USB. Choose **Device → Connect over Wi-Fi**, then **Turn On Wi-Fi**. If AirPlay is already running, press **⌘K** to find the button. Try scrolling, then unplug the cable. See [Wi-Fi setup on Mac](https://support.apple.com/102471).
+- **A second iPhone shows video but ignores clicks.** Each iPhone needs its own [wireless control setup](#wireless-control). Connect that phone by USB, open **⌘K** while mirroring and click **Turn On Wi-Fi** if prompted. See [Wi-Fi setup on Mac](https://support.apple.com/102471).
+- **A video reports a playback error.** Start [Screen Mirroring from Control Center](https://support.apple.com/102661) before starting the video. MirrorGiaCay receives the iPhone screen and sound. The AirPlay button inside a video player may request direct video playback, which MirrorGiaCay does not support.
 - **Music and video pause together.** If the router is nearby, try connecting both devices to the same 5 GHz Wi-Fi network. MirrorGiaCay buffers audio separately to absorb brief delays. A longer interruption can still pause playback.
 - **Small text looks soft.** Try **View → Match Display Pixels**, then choose **View → Sharpness → Extra Sharp** if you want stronger edges.
 - **Slow picture or no sound on Wi-Fi.** Press **⌘5** and check that your iPhone has selected the matching receiver name. Compatibility mode uses still images and carries no audio.

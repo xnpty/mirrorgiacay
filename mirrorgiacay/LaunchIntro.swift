@@ -29,10 +29,11 @@ final class LaunchIntroController: NSWindowController {
         super.init(window: window)
         guard let root = window.contentView else { return }
         let x = width / 2
+        let guideHeight: CGFloat = 384
         func rect(_ left: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
-            CGRect(x: x + left, y: 350 - y - h, width: w, height: h)
+            CGRect(x: x + left, y: guideHeight - y - h, width: w, height: h)
         }
-        artwork.frame = CGRect(x: 0, y: 350, width: width, height: height - 350)
+        artwork.frame = CGRect(x: 0, y: guideHeight, width: width, height: height - guideHeight)
         root.addSubview(artwork)
 
         func text(_ value: String, frame: CGRect, size: CGFloat, bold: Bool = false,
@@ -51,6 +52,9 @@ final class LaunchIntroController: NSWindowController {
             ("airplayvideo", L("AirPlay Video and Sound  ⌘5", "Hình và tiếng qua AirPlay  ⌘5"),
              L("On the same Wi-Fi, open Screen Mirroring on iPhone and choose the name shown on this Mac.",
                "Trên iPhone cùng Wi-Fi, mở Phản chiếu màn hình rồi chọn tên hiện trên máy Mac.")),
+            ("cable.connector", L("Set up wireless control  ⌘K", "Thiết lập điều khiển không dây  ⌘K"),
+             L("Use USB once. Tap Trust, then click Turn On Wi-Fi. Next time, control your iPhone without a cable.",
+               "Lần đầu, cắm USB, chọn Tin cậy rồi bấm Bật Wi-Fi. Từ lần sau, điều khiển không dây.")),
             ("app.badge", L("Quick access to iPhone apps", "Truy cập nhanh ứng dụng"),
              L("Move to the top of the window to see Home and App Switcher, or press ⌘1 and ⌘2.",
                "Rê chuột lên mép trên để hiện Màn hình chính và Đa nhiệm, hoặc nhấn ⌘1 và ⌘2.")),
@@ -59,7 +63,7 @@ final class LaunchIntroController: NSWindowController {
                "Bấm vào ô nhập để gõ trên máy có hỗ trợ. Dùng ⌘V để chuyển văn bản từ máy Mac."))
         ]
         for (index, row) in rows.enumerated() {
-            let top = CGFloat(72 + 64 * index)
+            let top = CGFloat(65 + 58 * index)
             let icon = NSImageView(frame: rect(-166, top + 2, 30, 31))
             icon.image = NSImage(systemSymbolName: row.0, accessibilityDescription: nil)
             icon.contentTintColor = .systemBlue
@@ -73,7 +77,7 @@ final class LaunchIntroController: NSWindowController {
         learn.attributedTitle = NSAttributedString(string: learn.title, attributes: [
             .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.systemBlue,
             .underlineStyle: NSUnderlineStyle.single.rawValue])
-        learn.frame = rect(-160, 262, 320, 23)
+        learn.frame = rect(-160, 296, 320, 23)
         learn.isBordered = false
         learn.focusRingType = .none
         learn.target = self
@@ -86,7 +90,7 @@ final class LaunchIntroController: NSWindowController {
             button.controlSize = .large
             button.bezelStyle = .rounded
             button.font = .systemFont(ofSize: 13)
-            button.frame = rect(left, 296, 128, 34)
+            button.frame = rect(left, 330, 128, 34)
             button.keyEquivalent = key
             button.target = self
             button.action = #selector(finish(_:))

@@ -250,7 +250,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let bullets = NSStackView(views: [
             bulletRow("iphone", .systemBlue, "See its screen", "Your iPhone, live in a window on your Mac."),
             bulletRow("hand.point.up.left", .systemPink, "Click, swipe, type", "Control it with your mouse, trackpad, and keyboard."),
-            bulletRow("wifi", .systemTeal, "Cable or Wi-Fi", "Connect over USB, or wirelessly on the same network."),
+            bulletRow("wifi", .systemTeal, L("Wireless control", "Điều khiển không dây"),
+                      L("Connect by USB once. Use Wi-Fi next time.", "Cắm USB lần đầu. Từ lần sau, dùng Wi-Fi.")),
         ])
         bullets.orientation = .vertical
         bullets.alignment = .leading
@@ -354,14 +355,17 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
             ], gaps: [8, 18, 18])
         }
         let steps = stack([
-            step(1, "Plug your iPhone into this Mac with a USB cable, just this once."),
-            step(2, "Unlock the iPhone. If it asks whether to trust this computer, tap Trust."),
-            step(3, "In the MirrorGiaCay window, click Turn On Wi-Fi if it asks. Then unplug the cable."),
+            step(1, L("Connect the iPhone you want to control to this Mac by USB.",
+                      "Cắm iPhone bạn muốn điều khiển vào máy Mac này qua USB.")),
+            step(2, L("Unlock your iPhone and tap Trust when prompted.",
+                      "Mở khóa iPhone và chọn Tin cậy khi được hỏi.")),
+            step(3, L("Click Turn On Wi-Fi in MirrorGiaCay if asked. Once control works, unplug the cable.",
+                      "Bấm Bật Wi-Fi trong MirrorGiaCay nếu được hỏi. Khi đã điều khiển được, hãy rút cáp.")),
         ])
         return column([
-            title("Set up Wi-Fi"),
-            body("The cable is needed once, so this Mac and the iPhone can meet. After that, the iPhone shows up "
-                 + "whenever it's on the same Wi-Fi network as this Mac."),
+            title(L("Set up wireless control", "Thiết lập điều khiển không dây")),
+            body(L("Use USB once for each new iPhone. Next time, unlock it on the same Wi-Fi as this Mac to control it without a cable.",
+                   "Mỗi iPhone cần cắm USB một lần. Từ lần sau, chỉ cần mở khóa iPhone và dùng chung mạng Wi-Fi với Mac để điều khiển không dây.")),
             steps,
             status,
         ], gaps: [8, 18, 18])
