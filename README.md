@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v2.3.4%2B23/MirrorGiaCay-2.3.4.dmg">Download MirrorGiaCay 2.3.4 (23) for Mac</a></strong>
-  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v2.3.4%2B23">Release notes</a>
+  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v2.3.4/MirrorGiaCay-2.3.4.dmg">Download MirrorGiaCay 2.3.4 (23) for Mac</a></strong>
+  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v2.3.4">Release notes</a>
 </p>
 
 ## About

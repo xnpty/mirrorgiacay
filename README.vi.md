@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v2.3.4%2B23/MirrorGiaCay-2.3.4.dmg">Tải MirrorGiaCay 2.3.4 (23) cho Mac</a></strong>
-  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v2.3.4%2B23">Thông tin bản phát hành</a>
+  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v2.3.4/MirrorGiaCay-2.3.4.dmg">Tải MirrorGiaCay 2.3.4 (23) cho Mac</a></strong>
+  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v2.3.4">Thông tin bản phát hành</a>
 </p>
 
 ## Giới thiệu
