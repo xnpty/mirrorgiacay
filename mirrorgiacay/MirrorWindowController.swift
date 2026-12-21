@@ -47,6 +47,8 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
     private var cableWatch: Task<Void, Never>?
     /// The phone on the cable that has been looked at (normalized UDID): once per plug-in.
     private var cableChecked: String?
+    private var cableIdentityTask: Task<Void, Never>?
+    private var cableInputID: String?
     /// Wi-Fi was just turned on for the phone: say it can be unplugged once the picture is up.
     private var wifiJustSetUp = false
     /// The last iPhone seen on the cable: the one to look for on Wi-Fi. (Its UDID as usbmuxd spells it, its name.)
@@ -572,6 +574,9 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func captureStateChanged(_ state: ScreenCapture.State) {
+        cableIdentityTask?.cancel()
+        cableIdentityTask = nil
+        cableInputID = nil
         guard connection != nil else {
             mirror.isLive = false
             mirror.showGlass()
@@ -618,10 +623,8 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
             source = .cable
             liveName = name
             updateTitle()
-            rememberPhone(name: name)
-            monitorPhone(capture.deviceUniqueID)
+            bindCablePhone(name: name)
             window?.makeFirstResponder(mirror)
-            remote.setEnabled(controlEnabled, phoneUDID: capture.deviceUniqueID)
         case .failed(let message):
             mirror.isLive = false
             mirror.showEmptyState(symbol: "iphone.slash", title: L("Unable to Connect", "Không thể kết nối"),
@@ -632,19 +635,43 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: Wi-Fi
 
-    /// Remembers the phone on the cable (as usbmuxd spells its UDID): it's the one to look for on Wi-Fi later.
-    private func rememberPhone(name: String) {
+    /// Never pass an opaque capture UUID to the touch service as a device UDID.
+    /// Retry while the first Trust prompt is pending and discard late replies.
+    private func bindCablePhone(name: String) {
         guard let unique = capture.deviceUniqueID else { return }
-        let wanted = RemoteControl.normalize(unique)
-        // Never let a late response from phone A replace B after a switch.
+        cableInputID = unique
+        monitorPhone(unique)
+        remote.setEnabled(controlEnabled, phoneUDID: unique)
         let epoch = pairingEpoch
-        Task.detached {
-            let devices = (try? USBMux.listDevices()) ?? []
-            guard let device = devices.first(where: { RemoteControl.normalize($0.udid) == wanted }) else { return }
-            await MainActor.run { [weak self] in
-                guard let self, self.connection == .cable, self.pairingEpoch == epoch,
-                      self.capture.deviceUniqueID.map(RemoteControl.normalize) == wanted else { return }
+        cableIdentityTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.pairingEpoch == epoch, self.connection == .cable,
+                      self.capture.deviceUniqueID == unique, case .live = self.capture.state else { return }
+                let sole = self.capture.isOnlyConnectedScreen(unique)
+                let result = await Task.detached(priority: .userInitiated) {
+                    let devices = (try? USBMux.listDevices()) ?? []
+                    return USBMux.captureDevice(in: devices, id: unique, name: name, soleScreen: sole) { candidate in
+                        guard let phone = try? Lockdown(device: candidate) else { return nil }
+                        defer { phone.close() }
+                        return (try? phone.value(key: "DeviceName")) as? String
+                    }
+                }.value
+                guard !Task.isCancelled, self.pairingEpoch == epoch, self.connection == .cable,
+                      self.capture.deviceUniqueID == unique, case .live = self.capture.state else { return }
+                guard let device = result,
+                      RemoteControl.normalize(device.udid) == RemoteControl.normalize(unique)
+                        || self.capture.isOnlyConnectedScreen(unique) else {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    continue
+                }
+                self.cableInputID = device.udid
                 self.knownPhone = (device.udid, name)
+                if RemoteControl.normalize(device.udid) != RemoteControl.normalize(unique) {
+                    Log.info("control: resolved USB capture UUID to the trusted phone")
+                    self.monitorPhone(device.udid)
+                    self.remote.setEnabled(self.controlEnabled, phoneUDID: device.udid)
+                }
+                return
             }
         }
     }
@@ -1357,7 +1384,7 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
             cableChecked = nil
             beginAirPlayControl()
         } else if connection == .cable, case .live = capture.state {
-            remote.setEnabled(controlEnabled, phoneUDID: capture.deviceUniqueID)
+            remote.setEnabled(controlEnabled, phoneUDID: cableInputID ?? capture.deviceUniqueID)
         } else if source == .wifi {
             remote.setEnabled(controlEnabled, phoneUDID: knownPhone?.udid)
         }

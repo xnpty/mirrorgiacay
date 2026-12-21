@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 product="MirrorGiaCay"
 bundle="local.mirrorgiacay.app"
-derived="${MIRRORGIACAY_DERIVED_DATA:-$PWD/build/NativeDerivedData}"
+derived="${MIRRORGIACAY_DERIVED_DATA:-$PWD/build/NativeDerivedData.noindex}"
 app="$derived/Build/Products/Release/$product.app"
 install_dir="$HOME/Applications"
 target="$install_dir/$product.app"

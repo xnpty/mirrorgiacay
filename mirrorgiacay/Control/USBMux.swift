@@ -37,6 +37,20 @@ enum USBMux {
         return usb.first { RemoteControl.normalize($0.udid) == wanted }
     }
 
+    /// Some video sources expose an AVFoundation UUID instead of a UDID.
+    /// Resolve that alias only at capture time. Later polls must keep using
+    /// the resolved hardware identifier, even after a different USB plug-in.
+    static func captureDevice(in devices: [Device], id: String, name: String, soleScreen: Bool,
+                              trustedName: (Device) -> String?) -> Device? {
+        guard !id.isEmpty else { return nil }
+        if let exact = usbDevice(in: devices, matching: id) { return exact }
+        guard soleScreen, UUID(uuidString: id) != nil, !name.isEmpty,
+              devices.filter({ $0.connectionType == "USB" }).count == 1,
+              let candidate = usbDevice(in: devices, matching: nil),
+              trustedName(candidate) == name else { return nil }
+        return candidate
+    }
+
     static func listDevices() throws -> [Device] {
         let fd = try openSocket()
         defer { close(fd) }

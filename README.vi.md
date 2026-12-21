@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v2.3.4/MirrorGiaCay-2.3.4.dmg">Tải MirrorGiaCay 2.3.4 cho Mac</a></strong>
-  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v2.3.4">Thông tin bản phát hành</a>
+  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v2.3.4%2B23/MirrorGiaCay-2.3.4.dmg">Tải MirrorGiaCay 2.3.4 (23) cho Mac</a></strong>
+  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v2.3.4%2B23">Thông tin bản phát hành</a>
 </p>
 
 ## Giới thiệu
@@ -87,6 +87,7 @@ Bấm vào ô nhập trên iPhone rồi gõ bằng bàn phím Mac nếu thiết 
 
 ## Khi gặp sự cố
 
+- **iPhone thứ hai có hình nhưng không bấm được.** Kiểm tra phiên bản **2.3.4 (23)** trong **About MirrorGiaCay**. Chỉ cắm USB cho iPhone đó, chọn **Thiết bị → Kết nối qua Wi-Fi** rồi bấm **Bật Wi-Fi**. Nếu AirPlay đang chiếu, nhấn **⌘K** để thấy nút này. Thử cuộn trang rồi rút cáp. Xem thêm [cách thiết lập Wi-Fi trên Mac](https://support.apple.com/vi-vn/102471).
 - **Nhạc và hình cùng khựng.** Nếu ở gần bộ phát, hãy thử cho cả hai máy dùng chung mạng Wi-Fi 5 GHz. MirrorGiaCay đệm âm thanh riêng để nhạc vẫn phát khi dữ liệu đến trễ trong thời gian ngắn. Mạng gián đoạn lâu vẫn có thể làm nhạc ngắt.
 - **Chữ nhỏ bị mờ.** Thử **Xem → Khớp điểm ảnh màn hình**. Nếu muốn nét chữ rõ hơn, chọn **Xem → Độ nét → Rất nét**.
 - **Hình chậm hoặc thiếu tiếng qua Wi-Fi.** Nhấn **⌘5** và kiểm tra đúng tên bộ thu đã được chọn trên iPhone. Chế độ ảnh tương thích có thể chậm và không truyền âm thanh.

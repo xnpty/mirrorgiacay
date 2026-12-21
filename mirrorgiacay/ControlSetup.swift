@@ -121,8 +121,8 @@ enum ControlSetup: Equatable {
         case .developerMode: return L("Turn on Developer Mode", "Bật Chế độ nhà phát triển")
         case .enableWiFi: return L("Allow Wi-Fi control", "Cho phép điều khiển qua Wi-Fi")
         case .enablingWiFi: return L("Turning on Wi-Fi…", "Đang bật Wi-Fi…")
-        case .searching: return L("Looking for iPhone", "Đang tìm iPhone")
-        case .notFound: return L("iPhone not found on Wi-Fi", "Không tìm thấy iPhone qua Wi-Fi")
+        case .searching: return L("Connecting controls…", "Đang kết nối điều khiển…")
+        case .notFound: return L("Set Up Wi-Fi Control", "Thiết lập điều khiển Wi-Fi")
         case .connecting: return L("Connecting controls…", "Đang kết nối điều khiển…")
         case .problem: return L("Control unavailable", "Chưa thể điều khiển")
         }
@@ -150,16 +150,16 @@ enum ControlSetup: Equatable {
             return L("On iPhone, go to Settings → Privacy & Security → Developer Mode. Turn it on, restart and confirm. If it’s missing, connect by USB and unlock the iPhone.",
                      "Trên iPhone, mở Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển. Bật, khởi động lại và xác nhận. Nếu chưa thấy mục này, cắm USB và mở khóa iPhone.")
         case .enableWiFi:
-            return L("Keep the USB cable connected. Turn on “Show this iPhone when on Wi-Fi” so this Mac can control your iPhone wirelessly.",
-                     "Giữ cáp USB kết nối. Bật “Hiển thị iPhone này khi dùng Wi-Fi” để máy Mac có thể điều khiển iPhone qua mạng không dây.")
+            return L("Connect only the iPhone on screen by USB. Turn on “Show this iPhone when on Wi-Fi” for that phone. Unplug once controls are ready.",
+                     "Chỉ cắm cáp USB cho iPhone đang chiếu. Bật “Hiển thị iPhone này khi dùng Wi-Fi” cho máy đó. Rút cáp khi đã điều khiển được.")
         case .enablingWiFi:
             return L("Keep your iPhone unlocked and connected by USB.", "Giữ iPhone mở khóa và kết nối qua USB.")
         case .searching:
             return L("Join the same Wi-Fi as this Mac and unlock your iPhone. Looking for a trusted connection to the phone on screen.",
                      "Dùng cùng mạng Wi-Fi với Mac và mở khóa iPhone. Đang tìm kết nối đã ghép đôi với đúng iPhone đang chiếu.")
         case .notFound:
-            return L("Check Local Network access on this Mac and “Show this iPhone when on Wi-Fi” for this specific iPhone. Keep it unlocked on the same network.",
-                     "Kiểm tra quyền Mạng cục bộ trên Mac và bật “Hiển thị iPhone này khi dùng Wi-Fi” cho đúng iPhone đang chiếu. Mở khóa và dùng cùng mạng Wi-Fi.")
+            return L("AirPlay is connected. For control, unlock this iPhone, connect it by USB and tap Trust if asked. Enable “Show this iPhone when on Wi-Fi” for this phone.",
+                     "AirPlay đã kết nối. Để điều khiển, mở khóa iPhone đang chiếu, cắm USB và chọn Tin cậy nếu được hỏi. Bật “Hiển thị iPhone này khi dùng Wi-Fi” cho máy này.")
         case .connecting:
             return L("Keep the iPhone unlocked while this Mac connects the mouse and keyboard. Video and sound can continue.",
                      "Giữ iPhone mở khóa trong lúc máy Mac kết nối chuột và bàn phím. Bạn vẫn có thể xem và nghe.")

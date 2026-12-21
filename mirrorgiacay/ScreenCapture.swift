@@ -163,6 +163,12 @@ final class ScreenCapture: NSObject {
         return found.filter(Self.isIOSScreen)
     }
 
+    func isOnlyConnectedScreen(_ id: String) -> Bool {
+        let screens = candidateDevices().filter { $0.isConnected }
+        return currentDevice?.isConnected == true && currentDevice?.uniqueID == id
+            && screens.count == 1 && screens.first?.uniqueID == id
+    }
+
     func rescan(reason: String) {
         guard !onHold else { return }
         if let current = currentDevice, current.isConnected { return }

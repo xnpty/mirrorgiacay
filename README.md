@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v2.3.4/MirrorGiaCay-2.3.4.dmg">Download MirrorGiaCay 2.3.4 for Mac</a></strong>
-  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v2.3.4">Release notes</a>
+  <strong><a href="https://github.com/xnpty/mirrorgiacay/releases/download/v2.3.4%2B23/MirrorGiaCay-2.3.4.dmg">Download MirrorGiaCay 2.3.4 (23) for Mac</a></strong>
+  · <a href="https://github.com/xnpty/mirrorgiacay/releases/tag/v2.3.4%2B23">Release notes</a>
 </p>
 
 ## About
@@ -87,6 +87,7 @@ Click an iPhone text field and start typing when direct input is supported. Typi
 
 ## Troubleshooting
 
+- **A second iPhone shows video but ignores clicks.** Check **About MirrorGiaCay** for **2.3.4 (23)**. Connect only that iPhone by USB. Choose **Device → Connect over Wi-Fi**, then **Turn On Wi-Fi**. If AirPlay is already running, press **⌘K** to find the button. Try scrolling, then unplug the cable. See [Wi-Fi setup on Mac](https://support.apple.com/102471).
 - **Music and video pause together.** If the router is nearby, try connecting both devices to the same 5 GHz Wi-Fi network. MirrorGiaCay buffers audio separately to absorb brief delays. A longer interruption can still pause playback.
 - **Small text looks soft.** Try **View → Match Display Pixels**, then choose **View → Sharpness → Extra Sharp** if you want stronger edges.
 - **Slow picture or no sound on Wi-Fi.** Press **⌘5** and check that your iPhone has selected the matching receiver name. Compatibility mode uses still images and carries no audio.

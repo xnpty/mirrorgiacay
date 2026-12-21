@@ -252,6 +252,19 @@ private enum MirrorUITests {
         check(USBMux.usbDevice(in: [other, a], matching: "01a") == nil, "a different cable cannot receive input")
         check(USBMux.usbDevice(in: [other, charging], matching: nil) == nil, "no implicit first phone")
         check(USBMux.usbDevice(in: [other, a], matching: nil) == other, "single USB device when no identifier is provided")
+        let opaque = UUID().uuidString
+        func resolve(_ devices: [USBMux.Device], _ id: String, sole: Bool = true, name: String? = "Phone") -> USBMux.Device? {
+            USBMux.captureDevice(in: devices, id: id, name: "Phone", soleScreen: sole) { _ in name }
+        }
+        check(resolve([a, charging], opaque) == charging, "opaque capture ID maps to one trusted wired phone")
+        check(resolve([a, charging], opaque, name: nil) == nil, "opaque ID must wait for trust")
+        check(resolve([a, charging], opaque, name: "Other") == nil, "wrong name fails closed")
+        check(resolve([charging, other], opaque) == nil, "two USB phones cannot select an opaque capture")
+        check(resolve([charging], opaque, sole: false) == nil, "multiple screen devices block name fallback")
+        check(resolve([charging], "02-B") == nil, "a real mismatched UDID cannot fall back to a name")
+        check(resolve([other, charging], "01a", sole: false, name: nil) == charging, "an exact wired identifier wins")
+        check(resolve([a], opaque) == nil, "network devices do not qualify as USB input")
+        check(resolve([charging], "") == nil, "a missing capture ID blocks control")
         check(VirtualKeyboard.streamFlag(for: "02-B") == VirtualKeyboard.streamFlag(for: "02b") &&
               VirtualKeyboard.streamFlag(for: "01-A") != VirtualKeyboard.streamFlag(for: "02-B"),
               "keyboard activity and recovery follow the correct device")
@@ -356,6 +369,15 @@ private enum MirrorUITests {
         check(step(.needsCable(name: "Phone")) == .pair, "unpaired device")
         check(step(.off, .untrusted) == .trust, "approve this Mac")
         check(step(.off, .needsWiFiSwitch(udid: "A", name: "Phone")) == .enableWiFi, "Wi-Fi disabled for this device")
+        let unset: [String: Any] = ["SupportsWifiSyncing": true, "SupportsWifi": true, "EnableWifiDebugging": false]
+        check(Lockdown.wifiConnectionsEnabled(in: unset) == false, "offer wireless setup on a newly trusted phone")
+        check(Lockdown.wifiConnectionsEnabled(in: ["EnableWifiConnections": true]) == true, "honor explicit Wi-Fi opt-in")
+        check(Lockdown.wifiConnectionsEnabled(in: ["EnableWifiConnections": false]) == false, "honor explicit Wi-Fi opt-out")
+        check(Lockdown.wifiConnectionsEnabled(in: ["SupportsWifiSyncing": false]) == nil, "no unsupported Wi-Fi offer")
+        check(Lockdown.wifiConnectionsEnabled(in: ["EnableWifiDebugging": true]) == nil, "debugging is not Wi-Fi sync")
+        check(Lockdown.wifiConnectionsEnabled(in: nil) == nil, "missing domain remains unknown")
+        check(ControlSetup.notFound.detail.contains("AirPlay") && ControlSetup.notFound.detail.contains("USB"),
+              "separate connected video from missing input")
         check(step(.off, .ready, busy: true) == .enablingWiFi, "one write per user action")
         check(step(.developerModeOff(name: "Phone")) == .developerMode, "Developer Mode on this iPhone")
         check(step(.notFound(name: "Phone"), .nothing, .noPhone) == .notFound, "identify missing wireless control")

@@ -74,10 +74,18 @@ final class Lockdown {
         }
     }
 
-    /// The phone's "Show this iPhone when on Wi-Fi" switch (macOS’s "Show this iPhone when on Wi-Fi"). nil when the
-    /// phone doesn't say.
+    /// A newly paired phone can advertise Wi-Fi sync but omit its enable
+    /// key until the first opt-in. A missing domain is still inconclusive.
+    static func wifiConnectionsEnabled(in settings: [String: Any]?) -> Bool? {
+        guard let settings else { return nil }
+        if let flag = settings["EnableWifiConnections"] { return flag as? Bool }
+        return (settings["SupportsWifiSyncing"] as? Bool) == true ? false : nil
+    }
+
     func wifiConnectionsEnabled() -> Bool? {
-        (try? value(domain: "com.apple.mobile.wireless_lockdown", key: "EnableWifiConnections")) as? Bool
+        let domain = "com.apple.mobile.wireless_lockdown"
+        if let enabled = (try? value(domain: domain, key: "EnableWifiConnections")) as? Bool { return enabled }
+        return Self.wifiConnectionsEnabled(in: (try? value(domain: domain)) as? [String: Any])
     }
 
     /// Turns that switch on. Only ever called when the user clicks the button that says so.
