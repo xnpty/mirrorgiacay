@@ -22,7 +22,7 @@ struct DeviceInfo: Equatable {
 /// Reads model, clock settings and battery from lockdown (no Developer Mode needed, nothing changed on the device),
 /// then the battery again every 5 seconds. Callbacks arrive on the main queue.
 final class DeviceInfoMonitor {
-    var onUpdate: ((DeviceInfo) -> Void)?
+    var onUpdate: ((String, DeviceInfo) -> Void)?
     /// Over Wi-Fi: a lockdown connection to the phone (called on the monitor's queue). nil = USB only.
     var wirelessLockdown: (() -> Lockdown?)?
 
@@ -70,7 +70,7 @@ final class DeviceInfoMonitor {
             let lockdown: Lockdown
             if let device = devices.first(where: { RemoteControl.normalize($0.udid) == udid && $0.connectionType == "USB" }) {
                 lockdown = try Lockdown(device: device)
-            } else if let wireless = wirelessLockdown?() {
+            } else if let wireless = wirelessLockdown?(), RemoteControl.normalize(wireless.udid) == udid {
                 lockdown = wireless
             } else {
                 return
@@ -107,7 +107,7 @@ final class DeviceInfoMonitor {
                     Log.info("device: \(next.productType ?? "?") (\(next.deviceClass ?? "?")), battery \(next.batteryPercent.map { "\($0)%" } ?? "?")")
                 }
                 info = next
-                DispatchQueue.main.async { [weak self] in self?.onUpdate?(next) }
+                DispatchQueue.main.async { [weak self] in self?.onUpdate?(udid, next) }
             }
         } catch {
             if ticks <= 2 { Log.error("device info: \(error.localizedDescription)") }

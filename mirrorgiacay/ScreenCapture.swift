@@ -195,8 +195,8 @@ final class ScreenCapture: NSObject {
             for output in session.outputs { session.removeOutput(output) }
             do {
                 let input = try AVCaptureDeviceInput(device: device)
-                guard session.canAddInput(input) else { throw NSError(domain: "mirrorgiacay", code: 1,
-                    userInfo: [NSLocalizedDescriptionKey: "macOS would not let mirrorgiacay open the iPhone screen."]) }
+                guard session.canAddInput(input) else { throw NSError(domain: "MirrorGiaCay", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "macOS would not let MirrorGiaCay open the iPhone screen."]) }
                 session.addInput(input)
                 self.videoOutput.alwaysDiscardsLateVideoFrames = true
                 self.videoOutput.setSampleBufferDelegate(self, queue: self.frameQueue)
@@ -320,7 +320,7 @@ final class ScreenCapture: NSObject {
         }
     }
 
-    /// Frames per second, how old frames are when they reach mirrorgiacay (from their capture timestamp), and drops.
+    /// Frames per second, how old frames are when they reach MirrorGiaCay (from their capture timestamp), and drops.
     private func noteFrame(_ sampleBuffer: CMSampleBuffer, now: CFTimeInterval) {
         if windowStart == 0 { windowStart = now }
         windowFrames += 1

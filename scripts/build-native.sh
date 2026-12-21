@@ -2,9 +2,9 @@
 # Build and sign a universal macOS application. Installation is opt-in.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-product="mirrorgiacay"
+product="MirrorGiaCay"
 bundle="local.mirrorgiacay.app"
-derived="$PWD/build/NativeDerivedData"
+derived="${MIRRORGIACAY_DERIVED_DATA:-$PWD/build/NativeDerivedData}"
 app="$derived/Build/Products/Release/$product.app"
 install_dir="$HOME/Applications"
 target="$install_dir/$product.app"

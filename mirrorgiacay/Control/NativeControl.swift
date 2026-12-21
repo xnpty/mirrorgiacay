@@ -11,6 +11,7 @@ protocol ControlBackend: AnyObject {
     var isRunning: Bool { get }
     var supportsMultiTouch: Bool { get }
     var supportsDirectTyping: Bool { get }
+    var deviceOSMajor: Int? { get }
     func start(udid: String?) async throws
     func stop()
     func send(_ message: [String: Any], kind: String?)
@@ -19,10 +20,42 @@ protocol ControlBackend: AnyObject {
 extension ControlBackend {
     var supportsMultiTouch: Bool { false }
     var supportsDirectTyping: Bool { true }
+    var deviceOSMajor: Int? { nil }
     func send(_ message: [String: Any]) { send(message, kind: nil) }
 }
 
 extension TouchHelper: ControlBackend {}
+
+/// Coalesce only consecutive move events. The final move of a drag stays
+/// before its release, even if a second gesture arrives while the link is busy.
+final class PendingTouchMoves {
+    private final class Batch {
+        var event: [String: Any]
+        init(_ event: [String: Any]) { self.event = event }
+    }
+    private let lock = NSLock()
+    private var current: Batch?
+
+    func move(_ event: [String: Any]) -> (() -> [String: Any])? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let current { current.event = event; return nil }
+        let batch = Batch(event)
+        current = batch
+        return { [self] in
+            lock.lock()
+            defer { lock.unlock() }
+            if current === batch { current = nil }
+            return batch.event
+        }
+    }
+
+    func boundary() {
+        lock.lock()
+        current = nil
+        lock.unlock()
+    }
+}
 
 /// Drives the iPhone from inside mirrorgiacay, no helper process: see mirrorgiacay/Native.
 ///
@@ -46,7 +79,7 @@ final class NativeControl: ControlBackend {
         lock.lock(); defer { lock.unlock() }
         return orientation
     }
-    private var pendingMove: [String: Any]?
+    private let moves = PendingTouchMoves()
     private var stopped = false
 
     /// The keyboard needs a screen stream running on the iPhone (it shows as screen sharing and blocks the phone's
@@ -54,6 +87,10 @@ final class NativeControl: ControlBackend {
     static let keyboardIdleSeconds: TimeInterval = 20
     private var keyboard: VirtualKeyboard?
     private var keyboardUnavailable = false
+    var deviceOSMajor: Int? {
+        lock.lock(); defer { lock.unlock() }
+        return device?.osMajor
+    }
     var supportsDirectTyping: Bool {
         lock.lock(); defer { lock.unlock() }
         return !keyboardUnavailable && device?.canStreamKeyboard == true
@@ -63,8 +100,8 @@ final class NativeControl: ControlBackend {
     private var spareKeyboard: VirtualKeyboard.Connections?
     private let warmQueue = DispatchQueue(label: "local.mirrorgiacay.native.keyboard-prep", qos: .userInitiated)
     private var quitObserver: NSObjectProtocol?
-    /// Over Wi-Fi: the device the picture already uses. Control shares its tunnel and leaves it open on stop, and
-    /// the picture's screen stream is what lets keys through, so the keyboard starts no stream of its own.
+    /// On Wi-Fi, control borrows the trusted tunnel and leaves it open on stop.
+    /// A live CoreDevice stream can also be reused for keyboard input.
     private let sharedDevice: NativeDevice?
 
     init(sharedDevice: NativeDevice? = nil) {
@@ -202,18 +239,11 @@ final class NativeControl: ControlBackend {
         let op = message["op"] as? String ?? ""
         let sent = CACurrentMediaTime()
         if op == "move" && kind == nil {
-            // A fast drag must never build a backlog: only the newest waiting move is sent.
-            lock.lock()
-            let alreadyQueued = pendingMove != nil
-            pendingMove = message
-            lock.unlock()
-            if alreadyQueued { return }
-            queue.async { [self] in
-                lock.lock(); let latest = pendingMove; pendingMove = nil; lock.unlock()
-                if let latest { perform(latest, kind: nil, sent: sent) }
-            }
+            guard let take = moves.move(message) else { return }
+            queue.async { [self] in perform(take(), kind: nil, sent: sent) }
             return
         }
+        moves.boundary()
         queue.async { [self] in perform(message, kind: kind, sent: sent) }
     }
 
@@ -427,18 +457,18 @@ final class NativeControl: ControlBackend {
 
     /// The open keyboard, opening one if needed, and (re)arms the idle close. Runs on `queue`.
     private func openKeyboard(_ device: NativeDevice) throws -> VirtualKeyboard {
-        guard supportsDirectTyping else { throw NativeError("Use ⌘T to compose text on this Mac.") }
+        guard supportsDirectTyping else { throw NativeError("Direct typing is unavailable. Use ⌘V to copy text to iPhone.") }
         lock.lock(); var keyboard = self.keyboard; lock.unlock()
         if keyboard == nil || !keyboard!.isOpen {
             keyboard?.close()
             let started = CACurrentMediaTime()
             lock.lock(); let spare = spareKeyboard; spareKeyboard = nil; lock.unlock()
             do {
-                keyboard = try VirtualKeyboard(device: device, connections: spare, startsStream: sharedDevice == nil)
+                keyboard = try VirtualKeyboard(device: device, connections: spare, startsStream: !device.hasDisplayStream)
             } catch {
                 if NativeDevice.versionLimited(String(describing: error)) {
                     lock.lock(); keyboardUnavailable = true; lock.unlock()
-                    throw NativeError("This iPhone needs ⌘T to send text from the Mac.")
+                    throw NativeError("Use ⌘V to copy text, then choose Paste on iPhone.")
                 }
                 throw error
             }

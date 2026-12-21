@@ -8,7 +8,7 @@ private enum ReceiverRecordsTests {
         func domain(_ value: String) -> [UInt8] { value.split(separator: ".").flatMap { text(String($0)) } + [0] }
         let v = Data(text("deviceid=A0:B1:C2:D3:E4:F5") + text("pw=true"))
         let a = Data(text("ch=2") + text("pw=true"))
-        let name = "mirrorgiacay-ABCD"
+        let name = "MirrorGiaCay-ABCD"
         guard let rr = ReceiverRecords(name: name, port: 50700, video: v, audio: a) else { fatalError("missing records") }
         precondition(rr.audioName == "A0B1C2D3E4F5@\(name)")
         precondition(ReceiverRecords(name: name, port: 0, video: v, audio: a) == nil)

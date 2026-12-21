@@ -4,9 +4,9 @@ import QuartzCore
 import VideoToolbox
 
 /// The iPhone's screen over Wi-Fi: CoreDevice's display service streams it as H.264 in RTP to a UDP port inside the
-/// tunnel, and VideoToolbox decodes it in hardware.
+/// tunnel. VideoToolbox uses the CPU on Intel to avoid unreliable GPU output.
 ///
-/// mirrorgiacay asks for H.264 only: every Mac decodes it in hardware (HEVC isn't hardware-decoded on older Macs).
+/// MirrorGiaCay asks for H.264 only.
 /// The phone wants a Receiver Report every second, or it stops sending after about 20 s. Protocol details follow
 /// pymobiledevice3's display_service and screen_stream.
 final class WiFiVideo {
@@ -76,6 +76,7 @@ final class WiFiVideo {
             try CoreDevice.invoke(connection, feature: "com.apple.coredevice.feature.startmediastream",
                                   action: "com.apple.coredevice.action.mediastreamstart", input: request, timeout: 15)
         }
+        let flag = VirtualKeyboard.streamFlag(for: device.lockdown.udid)
         let answer: XPC
         do {
             answer = try start()
@@ -85,12 +86,12 @@ final class WiFiVideo {
                 connection.close()
                 throw error
             }
-            // A stream left running (by mirrorgiacay's keyboard over USB, or a crash) blocks a new one: stop it, retry once.
-            Log.info("Wi-Fi video: start failed (\(error.localizedDescription)); stopping old streams and retrying")
-            VirtualKeyboard.stopStream(on: connection)
+            // Only recover a stream this Mac opened on this particular phone.
+            Log.info("Wi-Fi video: start failed (\(error.localizedDescription)); retrying once")
+            VirtualKeyboard.stopStream(on: connection, flag: flag)
             do { answer = try start() } catch { tunnel.closeUDP(port); connection.close(); throw error }
         }
-        UserDefaults.standard.set(true, forKey: VirtualKeyboard.streamFlag)
+        UserDefaults.standard.set(true, forKey: flag)
         self.port = port
         self.connection = connection
         // Names are from the phone's side: its "LocalSSRC" is the phone's, "RemoteSSRC" is ours.
@@ -124,7 +125,9 @@ final class WiFiVideo {
         guard first else { return }
         timer?.cancel()
         device.tunnel.closeUDP(port)
-        if !device.tunnel.isClosed { VirtualKeyboard.stopStream(on: connection) }
+        if !device.tunnel.isClosed {
+            VirtualKeyboard.stopStream(on: connection, flag: VirtualKeyboard.streamFlag(for: device.lockdown.udid))
+        }
         connection.close()
         if let session { VTDecompressionSessionInvalidate(session) }
     }
@@ -172,7 +175,16 @@ final class WiFiVideo {
             return
         }
         guard pt == Self.videoPayloadType else { return }   // other RTCP, and the phone's side stream
-        currentRTPTime = UInt32(data[b + 4]) << 24 | UInt32(data[b + 5]) << 16 | UInt32(data[b + 6]) << 8 | UInt32(data[b + 7])
+        let timestamp = UInt32(data[b + 4]) << 24 | UInt32(data[b + 5]) << 16 | UInt32(data[b + 6]) << 8 | UInt32(data[b + 7])
+        if timestamp != currentRTPTime && (!fragment.isEmpty || !nals.isEmpty) {
+            // A missing final fragment must not get prepended to the next frame.
+            nals.removeAll(keepingCapacity: true)
+            fragment.removeAll(keepingCapacity: true)
+            needKey = true
+            corrupt = false
+            requestKeyframe()
+        }
+        currentRTPTime = timestamp
         packets += 1
         windowBytes += data.count
         let seq = UInt16(data[b + 2]) << 8 | UInt16(data[b + 3])
@@ -198,18 +210,21 @@ final class WiFiVideo {
                 var i = p + 1
                 while i + 2 <= payload.endIndex {
                     let n = Int(payload[i]) << 8 | Int(payload[i + 1])
-                    guard i + 2 + n <= payload.endIndex else { break }
+                    guard n > 0, i + 2 + n <= payload.endIndex else { corrupt = true; break }
                     nals.append(payload.subdata(in: i + 2 ..< i + 2 + n))
                     i += 2 + n
                 }
             case 28:   // FU-A
-                guard payload.count > 2 else { break }
+                guard payload.count > 2 else { corrupt = true; break }
                 let fu = payload[p + 1]
                 if fu & 0x80 != 0 {
+                    if !fragment.isEmpty { corrupt = true }
                     fragment = Data([(payload[p] & 0xE0) | (fu & 0x1F)])
                     fragment.append(payload.subdata(in: p + 2 ..< payload.endIndex))
                 } else if !fragment.isEmpty {
                     fragment.append(payload.subdata(in: p + 2 ..< payload.endIndex))
+                } else {
+                    corrupt = true
                 }
                 if fu & 0x40 != 0, !fragment.isEmpty {
                     nals.append(fragment)
@@ -227,7 +242,8 @@ final class WiFiVideo {
         nals.removeAll(keepingCapacity: true)
         lock.lock(); let decoderAsked = pendingKeyRequest; pendingKeyRequest = false; lock.unlock()
         if decoderAsked { needKey = true; requestKeyframe() }
-        if corrupt {
+        if corrupt || !fragment.isEmpty {
+            fragment.removeAll(keepingCapacity: true)
             corrupt = false
             needKey = true
             windowDropped += 1
@@ -378,7 +394,12 @@ final class WiFiVideo {
             attributes[kCVPixelBufferHeightKey as String] = h
         }
         var session: VTDecompressionSession?
-        let status = VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil,
+        #if arch(x86_64)
+        let decoder: CFDictionary? = [kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: false] as CFDictionary
+        #else
+        let decoder: CFDictionary? = nil
+        #endif
+        let status = VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: decoder,
                                                   imageBufferAttributes: attributes as CFDictionary, outputCallback: nil,
                                                   decompressionSessionOut: &session)
         guard status == noErr, let session else { Log.error("Wi-Fi video: no decoder (\(status))"); return nil }
@@ -387,9 +408,10 @@ final class WiFiVideo {
             let transfer: [CFString: Any] = [kVTPixelTransferPropertyKey_ScalingMode: kVTScalingMode_CropSourceToCleanAperture]
             VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_PixelTransferProperties, value: transfer as CFDictionary)
         }
-        var hardware: CFTypeRef?
+        var result: UnsafeRawPointer?
         VTSessionCopyProperty(session, key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
-                              allocator: nil, valueOut: &hardware)
+                              allocator: nil, valueOut: &result)
+        let hardware = result.map { Unmanaged<CFTypeRef>.fromOpaque($0).takeRetainedValue() }
         Log.info("Wi-Fi video: \(coded.width)x\(coded.height) H.264\(crop.map { ", shown as \(Int($0.width))x\(Int($0.height))" } ?? ""), hardware decoding \((hardware as? Bool).map { $0 ? "on" : "off" } ?? "unknown")")
         return session
     }

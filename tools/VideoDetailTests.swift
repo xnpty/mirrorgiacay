@@ -78,6 +78,24 @@ enum VideoDetailTests {
             return (0...3).map { Int(p.load(fromByteOffset: $0, as: UInt8.self)) }
         }
         let portrait = make(122, 264), landscape = make(264, 122)
+        for sample in [portrait, landscape] {
+            let buffer = CMSampleBufferGetImageBuffer(sample)!
+            for region in 0..<3 {
+                fill(sample, 173, 42, 26)
+                precondition(VideoColor.isUsable(buffer), "actual green content must remain visible")
+                CVPixelBufferLockBaseAddress(buffer, [])
+                let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
+                let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeightOfPlane(buffer, 1)
+                let uv = CVPixelBufferGetBaseAddressOfPlane(buffer, 1)!
+                let rows = region == 0 ? 0..<(h/4) : (region == 1 ? 0..<h : (h/4)..<(3*h/4))
+                let start = region == 0 ? 0 : w/4/2*2
+                let width = region == 0 ? w : (region == 1 ? w/4 : w/2)
+                for row in rows { memset(uv + row*stride + start, 0, width) }
+                CVPixelBufferUnlockBaseAddress(buffer, [])
+                precondition(!VideoColor.isUsable(buffer), "partial loss of chroma")
+            }
+        }
+        print("PASS   Genuine green content accepted, cleared horizontal, vertical and central regions rejected")
         let cases: [(UInt8, UInt8, UInt8, [Int])] = [
             (16,128,128,[0,0,0,255]), (235,128,128,[255,255,255,255]),
             (173,42,26,[0,255,0,255]), (63,102,240,[0,0,255,255]), (32,240,118,[255,0,0,255])
@@ -111,6 +129,18 @@ enum VideoDetailTests {
     static func main() {
         testPlayback()
         let detail = VideoDetail()
+        let nearFlat = make(64, 64)
+        let flatBuffer = CMSampleBufferGetImageBuffer(nearFlat)!
+        CVPixelBufferLockBaseAddress(flatBuffer, [])
+        let row = CVPixelBufferGetBaseAddressOfPlane(flatBuffer, 0)! + CVPixelBufferGetBytesPerRowOfPlane(flatBuffer, 0) * 32
+        row.storeBytes(of: UInt8(66), toByteOffset: 12, as: UInt8.self)
+        row.storeBytes(of: UInt8(64), toByteOffset: 20, as: UInt8.self)
+        CVPixelBufferUnlockBaseAddress(flatBuffer, [])
+        for mode in [PictureDetail.sharp, .extraSharp] {
+            let sample = detail.render(nearFlat, for: CGSize(width: 64, height: 64), detail: mode)
+            precondition(sample !== nearFlat && pixel(sample, 12) == 66 && pixel(sample, 20) == 64,
+                         "do not amplify one-step compression noise")
+        }
         for w in [16, 18, 20, 32, 34, 62, 106, 388, 1170] {
             let size = CGSize(width: w, height: 64)
             for full in [true, false] {
@@ -126,8 +156,8 @@ enum VideoDetailTests {
                 precondition(CMSampleBufferGetPresentationTimeStamp(a) == CMSampleBufferGetPresentationTimeStamp(input))
                 precondition(CVBufferHasAttachment(CMSampleBufferGetImageBuffer(a)!, kCVImageBufferYCbCrMatrixKey))
                 if w >= 18 {
-                    precondition(pixel(a, x-1) == 55 && pixel(a, x) == 190, "sharp edge")
-                    precondition(pixel(b, x-1) == 47 && pixel(b, x) == 198, "bounded edge")
+                    precondition(pixel(a, x-1) == 53 && pixel(a, x) == 192, "sharp edge")
+                    precondition(pixel(b, x-1) == 45 && pixel(b, x) == 200, "bounded edge")
                 }
             }
         }

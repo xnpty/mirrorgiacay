@@ -9,6 +9,7 @@ enum USBMux {
         let deviceID: Int
         let udid: String
         let connectionType: String   // "USB" or "Network"
+        var networkAddress: Data? = nil
     }
 
     enum MuxError: LocalizedError {
@@ -27,6 +28,15 @@ enum USBMux {
 
     static let socketPath = "/var/run/usbmuxd"
 
+    /// Never send input to a different phone just because it is first in the
+    /// USB list. The capture device may disappear while control is starting.
+    static func usbDevice(in devices: [Device], matching udid: String?) -> Device? {
+        let usb = devices.filter { $0.connectionType == "USB" && !$0.udid.isEmpty }
+        guard let udid, !udid.isEmpty else { return usb.count == 1 ? usb[0] : nil }
+        let wanted = RemoteControl.normalize(udid)
+        return usb.first { RemoteControl.normalize($0.udid) == wanted }
+    }
+
     static func listDevices() throws -> [Device] {
         let fd = try openSocket()
         defer { close(fd) }
@@ -38,7 +48,8 @@ enum USBMux {
                   let id = (props["DeviceID"] as? Int) ?? (entry["DeviceID"] as? Int) else { return nil }
             return Device(deviceID: id,
                           udid: props["SerialNumber"] as? String ?? "",
-                          connectionType: props["ConnectionType"] as? String ?? "USB")
+                          connectionType: props["ConnectionType"] as? String ?? "USB",
+                          networkAddress: props["NetworkAddress"] as? Data)
         }
     }
 
@@ -108,8 +119,9 @@ enum USBMux {
 
     private static func send(_ fd: Int32, _ message: [String: Any]) throws {
         var dict = message
-        dict["ClientVersionString"] = "mirrorgiacay-1.0"
-        dict["ProgName"] = "mirrorgiacay"
+        let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "dev"
+        dict["ClientVersionString"] = "MirrorGiaCay-\(version)"
+        dict["ProgName"] = "MirrorGiaCay"
         dict["kLibUSBMuxVersion"] = 3
         let body = try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
         tagLock.lock(); tag &+= 1; let thisTag = tag; tagLock.unlock()

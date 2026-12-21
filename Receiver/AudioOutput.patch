@@ -1,61 +1,145 @@
 --- a/AudioPlaybackEngine.swift
 +++ b/AudioPlaybackEngine.swift
-@@ -17,6 +17,8 @@
-         /// completion callbacks do not corrupt `queuedFrames`.
-         var generation = 0
-         var gain: Float = 1
+@@ -8,4 +7,0 @@
+-    /// Packets beyond this much queued audio are dropped so latency cannot grow
+-    /// when the sender's clock runs slightly faster than the output device.
+-    private static let maximumQueuedSeconds = 0.35
+-
+@@ -15,3 +11,2 @@
+-        var queuedFrames: AVAudioFramePosition = 0
+-        /// Bumped whenever queued buffers are discarded, so their late
+-        /// completion callbacks do not corrupt `queuedFrames`.
++        var reserve: AudioReserve
++        var continuity = AudioContinuity()
+@@ -19,0 +15,7 @@
 +        var reportedStart = false
 +        var decodeFailures = 0
- 
-         func discardQueuedAudio() {
-             generation += 1
-@@ -30,5 +32,6 @@
-     }
- 
-     var onError: ((String) -> Void)?
++        var drainedAt: TimeInterval?
++        var lastInput: TimeInterval?
++        var lastReport: TimeInterval = ProcessInfo.processInfo.systemUptime
++        var maxGapMS: Double = 0
++        var repairs = 0
+@@ -23 +25,6 @@
+-            queuedFrames = 0
++            reserve = AudioReserve(sampleRate: decoder.format.sampleRate)
++            drainedAt = nil
++            lastInput = nil
++            maxGapMS = 0
++            repairs = 0
++            continuity = AudioContinuity()
+@@ -29,3 +36,5 @@
+-        }
+-    }
+-
++            reserve = AudioReserve(sampleRate: decoder.format.sampleRate)
++        }
++    }
++
++    var onHealth: ((String) -> Void)?
+@@ -32,0 +42 @@
 +    var onPlaying: (() -> Void)?
- 
-     private let engine = AVAudioEngine()
-@@ -77,7 +80,7 @@
-                 stream.player.volume = stream.gain
-                 streams[sessionID] = stream
-                 startEngineIfNeeded()
+@@ -58,0 +69,18 @@
++
++    #if MIRRORGIACAY_AUDIO_TESTS
++    // Tests feed signed PCM to the actual player without opening any audio device.
++    func renderOffline(rate: Double) throws {
++        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
++        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 2048)
++    }
++    func drainForTesting() { queue.sync {} }
++    func renderForTesting(_ count: AVAudioFrameCount) throws -> AVAudioPCMBuffer {
++        let result = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: count)!
++        let status = try engine.renderOffline(count, to: result)
++        precondition(status == .success)
++        return result
++    }
++    func liveForTesting(_ id: UInt64) -> Bool {
++        queue.sync { streams[id]?.player.isPlaying == true }
++    }
++    #endif
+@@ -80 +107,0 @@
 -                stream.player.play()
-+                if engine.isRunning { stream.player.play() }
-             } catch {
-                 report(error.localizedDescription)
-             }
-@@ -88,8 +91,15 @@
-         queue.async { [self] in
-             guard let stream = streams[sessionID] else { return }
-             let limit = AVAudioFramePosition(Double(stream.decoder.format.sampleRate) * Self.maximumQueuedSeconds)
+@@ -87 +114,2 @@
+-    func enqueue(sessionID: UInt64, packet: Data) {
++    func enqueue(sessionID: UInt64, packet: Data, sampleTime: UInt32) {
++        let arrival = ProcessInfo.processInfo.systemUptime
+@@ -90,3 +118,10 @@
+-            let limit = AVAudioFramePosition(Double(stream.decoder.format.sampleRate) * Self.maximumQueuedSeconds)
 -            guard stream.queuedFrames < limit,
 -                  let buffer = stream.decoder.decode(packet) else { return }
-+            guard stream.queuedFrames < limit else { return }
++            if let previous = stream.lastInput {
++                stream.maxGapMS = max(stream.maxGapMS, (arrival - previous) * 1_000)
++            }
++            stream.lastInput = arrival
 +            guard let buffer = stream.decoder.decode(packet) else {
 +                stream.decodeFailures += 1
-+                if stream.decodeFailures == 40 {
-+                    report("Audio decoder failure (\(stream.decoder.lastStatus))")
-+                }
++                if stream.decodeFailures == 40 { report("Audio decoder failure (\(stream.decoder.lastStatus))") }
 +                return
 +            }
 +            stream.decodeFailures = 0
-             if !engine.isRunning {
-                 startEngineIfNeeded()
-                 guard engine.isRunning else { return }
-@@ -99,10 +109,14 @@
-             let frames = AVAudioFramePosition(buffer.frameLength)
-             let generation = stream.generation
-             stream.queuedFrames += frames
+@@ -97,9 +132,36 @@
+-            if !stream.player.isPlaying { stream.player.play() }
+-
+-            let frames = AVAudioFramePosition(buffer.frameLength)
+-            let generation = stream.generation
+-            stream.queuedFrames += frames
 -            stream.player.scheduleBuffer(buffer) { [weak self, weak stream] in
-+            stream.player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self, weak stream] _ in
-                 self?.queue.async {
-                     guard let stream, stream.generation == generation else { return }
-                     stream.queuedFrames -= frames
-+                    if !stream.reportedStart, stream.gain > 0, self?.isMuted == false {
-+                        stream.reportedStart = true
-+                        DispatchQueue.main.async { [weak self] in self?.onPlaying?() }
-+                    }
-                 }
-             }
-         }
+-                self?.queue.async {
+-                    guard let stream, stream.generation == generation else { return }
+-                    stream.queuedFrames -= frames
++            if let drained = stream.drainedAt {
++                let gap = ProcessInfo.processInfo.systemUptime - drained
++                stream.reserve.resumed(after: gap)
++                if gap > 0.35 { stream.continuity = AudioContinuity() }
++                stream.drainedAt = nil
++            }
++            if let repair = stream.continuity.accept(buffer, time: sampleTime) {
++                stream.repairs += 1
++                schedule(repair, for: stream)
++            }
++            schedule(buffer, for: stream)
++            if arrival - stream.lastReport >= 10 {
++                let reserve = stream.reserve
++                let summary = "\(reserve.queuedMS) ms queued, \(Int(stream.maxGapMS)) ms max input gap, " +
++                    "\(reserve.interruptions) refills, \(stream.repairs) short repairs, \(reserve.overflow) overflows"
++                stream.lastReport = arrival
++                stream.maxGapMS = 0
++                DispatchQueue.main.async { [weak self] in self?.onHealth?(summary) }
++            }
++        }
++    }
++
++    private func schedule(_ buffer: AVAudioPCMBuffer, for stream: Stream) {
++        let frames = AVAudioFramePosition(buffer.frameLength)
++        let action = stream.reserve.enqueue(frames)
++        guard action != .full else { return }
++        let generation = stream.generation
++        // Count samples when the output renders them. Device latency (for
++        // example Bluetooth) is not audio still available to absorb jitter.
++        stream.player.scheduleBuffer(buffer, completionCallbackType: .dataRendered) { [weak self, weak stream] _ in
++            self?.queue.async { [weak self, weak stream] in
++                guard let self, let stream, stream.generation == generation else { return }
++                if stream.reserve.rendered(frames) {
++                    stream.player.pause()
++                    stream.drainedAt = ProcessInfo.processInfo.systemUptime
++                    stream.generation += 1
+@@ -106,0 +169,13 @@
++                if !stream.reportedStart, stream.gain > 0, !self.isMuted {
++                    stream.reportedStart = true
++                    DispatchQueue.main.async { [weak self] in self?.onPlaying?() }
++                }
++            }
++        }
++        if action == .start {
++            if engine.isRunning { stream.player.play() }
++        } else if action == .prime {
++            queue.asyncAfter(deadline: .now() + 0.10) { [weak self, weak stream] in
++                guard let self, let stream, stream.generation == generation,
++                      self.engine.isRunning, stream.reserve.startShortClip() else { return }
++                stream.player.play()
+@@ -129 +203,0 @@
+-            if engine.isRunning { stream.player.play() }
+@@ -181,3 +254,0 @@
+-        if engine.isRunning {
+-            streams.values.forEach { $0.player.play() }
+-        }

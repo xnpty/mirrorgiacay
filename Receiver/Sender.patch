@@ -1,0 +1,42 @@
+--- a/raop.c
++++ b/raop.c
+@@ -89,0 +90,9 @@
++
++/* Copy the source address of the accepted socket while its connection is alive.
++ * Never take the address from a sender-provided name or other display metadata. */
++int mgc_peer_address(const raop_connection_t *connection, unsigned char out[16]) {
++    const raop_conn_t *c = connection ? connection->priv : NULL;
++    if (!c || !c->remote || (c->remotelen != 4 && c->remotelen != 16)) return 0;
++    memcpy(out, c->remote, c->remotelen);
++    return c->remotelen;
++}
+--- a/AirPlayReceiverBridge.h
++++ b/AirPlayReceiverBridge.h
+@@ -26 +26,2 @@
+-    NS_SWIFT_NAME(receiverDidConnect(sessionID:name:model:));
++                             peer:(NSData *)peer
++    NS_SWIFT_NAME(receiverDidConnect(sessionID:name:model:peer:));
+--- a/AirPlayReceiverBridge.mm
++++ b/AirPlayReceiverBridge.mm
+@@ -3,0 +4 @@
++extern "C" int mgc_peer_address(const raop_connection_t *, unsigned char out[16]);
+@@ -377,0 +379,3 @@
++        unsigned char bytes[16] = {0};
++        int count = mgc_peer_address(conn, bytes);
++        NSData *peer = [NSData dataWithBytes:bytes length:(NSUInteger)count];
+@@ -381,2 +385,2 @@
+-            if ([bridge.delegate respondsToSelector:@selector(receiverDidConnectSession:deviceName:model:)]) {
+-                [bridge.delegate receiverDidConnectSession:sessionID deviceName:name model:model];
++            if ([bridge.delegate respondsToSelector:@selector(receiverDidConnectSession:deviceName:model:peer:)]) {
++                [bridge.delegate receiverDidConnectSession:sessionID deviceName:name model:model peer:peer];
+--- a/AirPlayReceiverService.swift
++++ b/AirPlayReceiverService.swift
+@@ -9 +9 @@
+-        case connected(sessionID: UInt64, device: MirroringDevice)
++        case connected(sessionID: UInt64, device: MirroringDevice, peer: Data)
+@@ -146 +146 @@
+-    func receiverDidConnect(sessionID: UInt64, name: String, model: String) {
++    func receiverDidConnect(sessionID: UInt64, name: String, model: String, peer: Data) {
+@@ -148 +148 @@
+-        emit(.connected(sessionID: sessionID, device: MirroringDevice(name: name, model: model)))
++        emit(.connected(sessionID: sessionID, device: MirroringDevice(name: name, model: model), peer: peer))

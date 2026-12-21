@@ -15,13 +15,16 @@ final class VirtualKeyboard {
     static let feature = "com.apple.coredevice.feature.remote.universalhidservice"
     /// Session-specific ids have bit 32 set, like Universal Control's.
     static let requestedServiceID: UInt64 = 0x1_0000_2001
-    /// Set while a stream of ours may be running, so one left behind by a crash is stopped on the next connection.
-    static let streamFlag = "nativeKeyboardStreamOpen"
+    /// A crash on one device must never request a stream stop on another.
+    static func streamFlag(for udid: String) -> String {
+        "nativeKeyboardStreamOpen." + RemoteControl.normalize(udid)
+    }
+    private let streamFlag: String
 
     private let display: RemoteXPCConnection   // the stream lives as long as this connection
     private let hid: RemoteXPCConnection
     let serviceID: UInt64
-    /// False over Wi-Fi: the picture's stream is already running, and stopping streams would stop the picture.
+    /// False when the current picture already uses a CoreDevice stream.
     private let ownsStream: Bool
     private var closed = false
     private let lock = NSLock()
@@ -49,6 +52,7 @@ final class VirtualKeyboard {
     /// `startsStream`: false when a screen stream to this Mac is already running (the Wi-Fi picture).
     init(device: NativeDevice, connections spare: Connections? = nil, startsStream: Bool = true) throws {
         ownsStream = startsStream
+        streamFlag = Self.streamFlag(for: device.lockdown.udid)
         var t = Date(), steps: [(String, Double)] = []
         func mark(_ step: String) { steps.append((step, Date().timeIntervalSince(t))); t = Date() }
         // Both connections before the stream: opening one while the stream pours video into the tunnel is slower.
@@ -70,7 +74,7 @@ final class VirtualKeyboard {
                                           action: "com.apple.coredevice.action.mediastreamstart",
                                           input: MediaStream.videoRequest(tunnel: device.tunnel), timeout: 15)
                 startedStream = true
-                UserDefaults.standard.set(true, forKey: Self.streamFlag)
+                UserDefaults.standard.set(true, forKey: streamFlag)
                 mark("stream start")
             }
             // backboardd re-checks the HID surfaces against the stream asynchronously; nothing reports when.
@@ -81,7 +85,7 @@ final class VirtualKeyboard {
             mark("create keyboard")
         } catch {
             hid.close()
-            if startedStream { Self.stopStream(on: display) }
+            if startedStream { Self.stopStream(on: display, flag: streamFlag) }
             display.close()
             throw error
         }
@@ -124,18 +128,19 @@ final class VirtualKeyboard {
         try? send([])
         Thread.sleep(forTimeInterval: 0.1)   // dtuhidd handles messages asynchronously
         hid.close()
-        if ownsStream { Self.stopStream(on: display) }
+        if ownsStream { Self.stopStream(on: display, flag: streamFlag) }
         display.close()
     }
 
     /// Stops every media stream (the stream request has no handle of its own to stop just ours).
     @discardableResult
-    static func stopStream(on connection: RemoteXPCConnection) -> Bool {
+    static func stopStream(on connection: RemoteXPCConnection, flag: String) -> Bool {
+        guard UserDefaults.standard.bool(forKey: flag) else { return false }
         do {
             _ = try CoreDevice.invoke(connection, feature: "com.apple.coredevice.feature.stopmediastream",
                                       action: "com.apple.coredevice.action.mediastreamstop",
                                       input: .dict([("stopAll", .bool(true))]), timeout: 3)
-            UserDefaults.standard.removeObject(forKey: streamFlag)
+            UserDefaults.standard.removeObject(forKey: flag)
             return true
         } catch {
             Log.error("keyboard: couldn't stop the screen stream: \(error)")
@@ -145,10 +150,11 @@ final class VirtualKeyboard {
 
     /// After a crash or a forced quit: stop the stream a previous run left running.
     static func stopLeftoverStream(_ device: NativeDevice) {
-        guard UserDefaults.standard.bool(forKey: streamFlag) else { return }
+        let flag = streamFlag(for: device.lockdown.udid)
+        guard UserDefaults.standard.bool(forKey: flag) else { return }
         Log.info("keyboard: stopping a screen stream left by an earlier run")
         guard let connection = try? device.open(displayServiceName) else { return }
-        stopStream(on: connection)
+        stopStream(on: connection, flag: flag)
         connection.close()
     }
 
@@ -166,10 +172,10 @@ final class VirtualKeyboard {
     /// createService, shaped like a Universal Control keyboard. Values inside `_CoreDevice_codablePropertyStorage` are
     /// wrapped in Swift-Codable type envelopes, or dtuhidd rejects them.
     static func createServiceRequest() -> XPC {
-        let product = "mirrorgiacay keyboard"
+        let product = "MirrorGiaCay keyboard"
         let pair: XPC = .dict([("DeviceUsage", .int64(6)), ("DeviceUsagePage", .int64(1))])
         let storage: XPC = .dict([
-            ("Manufacturer", .dict([("string", .string("mirrorgiacay"))])),
+            ("Manufacturer", .dict([("string", .string("MirrorGiaCay"))])),
             ("Product", .dict([("string", .string(product))])),
             ("ProductID", .dict([("int", .int64(0x0250))])),
             ("VendorID", .dict([("int", .int64(0x05AC))])),

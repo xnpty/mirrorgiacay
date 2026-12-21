@@ -1,6 +1,6 @@
 **Copyright © 2026 xnpty**
 
-# Building mirrorgiacay 1.0.0
+# Building MirrorGiaCay 2.3.4
 
 Start with the [build prerequisites](README.md#build-from-source). The source kit on the release page includes the three versioned dependency archives in `build/Receiver.noindex/`. The scripts verify their checksums. A clean checkout downloads the same archives on demand.
 
@@ -13,6 +13,10 @@ export MIRRORGIACAY_LIBCRYPTO="$PWD/build/Receiver.noindex/Runtime/libcrypto.3.d
 ./tools/test-native-ui.sh
 ```
 
+The tests run an offline audio engine with PCM, AAC-LC and AAC-ELD samples and simulate packet loss, reordering and recovery. On Intel, run `MIRRORGIACAY_BENCHMARK=1 ./tools/test-native-ui.sh` with an FFmpeg encoder that includes libx264. This times CPU decoding, sharpening and rendering of 600 synthetic frames per orientation at a simulated 60 Hz. Wi-Fi and iPhone capture are outside the test.
+
+If a local build is running, set `export MIRRORGIACAY_DERIVED_DATA="$PWD/build/Distribution.noindex/2.3.4"` before both the native build and packaging steps to use a separate output directory.
+
 To produce your own disk image, select your own code signing identity by its fingerprint. This embeds your certificate, including any name and email on it, in the signed files. Keep private keys in the local keychain. Packaging and notarization are separate steps.
 
 ```sh
@@ -21,7 +25,7 @@ build/packaging/bin/python -m pip install dmgbuild==1.6.5 ds-store==1.3.1 mac-al
 export DMGBUILD="$PWD/build/packaging/bin/dmgbuild"
 security find-identity -v -p codesigning
 SIGN_IDENTITY="<your signing identity fingerprint>" ./scripts/make-dmg.sh
-shasum -a 256 build/Release/mirrorgiacay-1.0.0.dmg
+shasum -a 256 build/Release/MirrorGiaCay-2.3.4.dmg
 ```
 
 The packaging script stages a copy, strips local symbols, signs nested libraries first, and verifies the installed layout on a read-only mount. Set `SIGN_TIMESTAMP=1` to request a secure timestamp for a distribution signature.

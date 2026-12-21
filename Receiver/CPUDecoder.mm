@@ -16,6 +16,12 @@ struct MGCDecoder {
     CVPixelBufferPoolRef pool = nullptr;
     int width = 0, height = 0;
     bool fullRange = false;
+    bool needsKeyframe = true;
+
+    void recover() {
+        if (!needsKeyframe) avcodec_flush_buffers(codec);
+        needsKeyframe = true;
+    }
 
     ~MGCDecoder() {
         avcodec_free_context(&codec);
@@ -76,9 +82,26 @@ MGCDecoder *MGCDecoderCreate(void) {
 
 void MGCDecoderDestroy(MGCDecoder *decoder) { delete decoder; }
 
+// Invoked only when starting a stream or after an incomplete picture.
+// Parameter sets can precede the first IDR slice in the same access unit.
+static bool hasRandomAccess(const uint8_t *bytes, size_t count) {
+    for (size_t i = 0; i + 3 < count; ++i) {
+        if (bytes[i] || bytes[i+1] || bytes[i+2] != 1) continue;
+        const auto type = bytes[i+3] & 0x1f;
+        if (type == 5) return true;
+        if (type == 1) return false;
+        i += 2;
+    }
+    return false;
+}
+
 CVPixelBufferRef MGCDecode(MGCDecoder *decoder, const uint8_t *bytes, size_t length, int *status) {
     *status = AVERROR_INVALIDDATA;
-    if (length < 4 || length > 16 * 1024 * 1024) return nullptr;
+    if (length < 4 || length > 16 * 1024 * 1024 || bytes[0] != 0) {
+        decoder->recover();
+        return nullptr;
+    }
+    if (decoder->needsKeyframe && !hasRandomAccess(bytes, length)) return nullptr;
     auto packet = decoder->packet;
     auto buffer = decoder->frame;
     av_frame_unref(buffer);
@@ -87,9 +110,16 @@ CVPixelBufferRef MGCDecode(MGCDecoder *decoder, const uint8_t *bytes, size_t len
     std::memcpy(packet->data, bytes, length);
     *status = avcodec_send_packet(decoder->codec, packet);
     av_packet_unref(packet);
-    if (*status < 0) return nullptr;
+    if (*status < 0) {
+        if (*status != AVERROR(EAGAIN)) decoder->recover();
+        return nullptr;
+    }
+    decoder->needsKeyframe = false;
     *status = avcodec_receive_frame(decoder->codec, buffer);
-    if (*status < 0) return nullptr;
+    if (*status < 0) {
+        if (*status != AVERROR(EAGAIN)) decoder->recover();
+        return nullptr;
+    }
     const int w = buffer->width, h = buffer->height;
     const auto planes = buffer->data;
     if ((buffer->flags & AV_FRAME_FLAG_CORRUPT) || buffer->decode_error_flags != 0 ||
@@ -98,6 +128,7 @@ CVPixelBufferRef MGCDecode(MGCDecoder *decoder, const uint8_t *bytes, size_t len
         !planes[0] || !planes[1] || !planes[2] || buffer->linesize[0] < w ||
         buffer->linesize[1] < w / 2 || buffer->linesize[2] < w / 2) {
         *status = AVERROR_INVALIDDATA;
+        decoder->recover();
         return nullptr;
     }
     bool full = buffer->format == AV_PIX_FMT_YUVJ420P || buffer->color_range == AVCOL_RANGE_JPEG;
@@ -122,6 +153,7 @@ CVPixelBufferRef MGCDecode(MGCDecoder *decoder, const uint8_t *bytes, size_t len
         auto dst = uv + row * chromaStride;
         const auto u = planes[1] + row * buffer->linesize[1];
         const auto v = planes[2] + row * buffer->linesize[2];
+        #pragma clang loop vectorize(enable)
         for (int col = 0; col < w / 2; ++col) {
             dst[2 * col] = u[col];
             dst[2 * col + 1] = v[col];

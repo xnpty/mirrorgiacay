@@ -36,6 +36,7 @@ final class DirectVideo {
     private var windowVisible = true
     private var windowFocused = true
     private var lastDrawn: CFTimeInterval = 0
+    private var lastCap: Double = 0
     static let backgroundFPS: Double = 30
 
     func setDisplay(pixels: CGSize, detail: PictureDetail) {
@@ -78,9 +79,16 @@ final class DirectVideo {
         // slightly-lower rate looks smoother than an unsteady run at the feed's full 60. interactiveFPS (0 = uncapped)
         // is the busy cap; backgroundFPS the idle one.
         let cap = busy ? Double(UserDefaults.standard.interactiveFPS) : Self.backgroundFPS
-        // A little slack, so a 60 fps feed halves cleanly instead of beating against the limit.
-        if cap > 0, now - lastDrawn < 1 / cap - 0.004 { return false }
-        lastDrawn = now
+        // Follow the cadence rather than carrying each late frame's delay
+        // into the next deadline. Rebase immediately after a pause.
+        if cap > 0 && cap == lastCap {
+            let interval = 1 / cap
+            guard now - lastDrawn >= interval * 0.55 else { return false }
+            lastDrawn = now - lastDrawn > 1.5 * interval ? now : lastDrawn + interval
+        } else {
+            lastDrawn = now
+            lastCap = cap
+        }
         return true
     }
 
@@ -128,7 +136,8 @@ final class DirectVideo {
     }
 }
 
-/// The worker has one pending job and one finished image. Every displayed image
+/// The worker can keep a brief pair of arrivals on either side of conversion.
+/// A backlog collapses to the newest complete pictures. Every displayed image
 /// owns its pixels independently of VideoToolbox and the H.264 decoder pool.
 /// All cross-thread state is protected by the lock. Conversion runs serially.
 final class AirPlayImageQueue: @unchecked Sendable {
@@ -149,21 +158,40 @@ final class AirPlayImageQueue: @unchecked Sendable {
     private let work = DispatchQueue(label: "local.mirrorgiacay.airplay.image", qos: .userInteractive)
     private let filter = VideoDetail(useIOSurfaces: false)
     private var next: Job?
+    private var second: Job?
     private var ready: Image?
+    private var earlier: Image?
+    private var onReady: (() -> Void)?
     private var working = false
     private var epoch: UInt = 0
     private var input = CGSize.zero
+    private var output = CGSize.zero
+    private var level = PictureDetail.original
 
-    func submit(_ sample: CMSampleBuffer, display: CGSize, detail: PictureDetail) {
-        guard let pixel = CMSampleBufferGetImageBuffer(sample) else { return }
+    func submit(_ sample: CMSampleBuffer, display: CGSize, detail: PictureDetail,
+                received: CFTimeInterval = CACurrentMediaTime()) {
+        guard let pixel = CMSampleBufferGetImageBuffer(sample), VideoColor.isUsable(pixel) else { return }
         let size = CGSize(width: CVPixelBufferGetWidth(pixel), height: CVPixelBufferGetHeight(pixel))
         lock.lock()
-        if size != input {
+        if size != input || display != output || level != detail {
             epoch &+= 1
+            next = nil
+            second = nil
             ready = nil
+            earlier = nil
             input = size
+            output = display
+            level = detail
         }
-        next = Job(sample: sample, display: display, detail: detail, epoch: epoch, received: CACurrentMediaTime())
+        let job = Job(sample: sample, display: display, detail: detail, epoch: epoch, received: received)
+        if let pending = second ?? next, received - pending.received < 1.0 / 60.0,
+           CMSampleBufferGetImageBuffer(pending.sample) !== pixel {
+            next = pending
+            second = job
+        } else {
+            next = job
+            second = nil
+        }
         let start = !working
         working = true
         lock.unlock()
@@ -174,25 +202,50 @@ final class AirPlayImageQueue: @unchecked Sendable {
         while true {
             lock.lock()
             guard let job = next else { working = false; lock.unlock(); return }
-            next = nil
+            next = second
+            second = nil
             lock.unlock()
             autoreleasepool {
                 guard let source = CMSampleBufferGetImageBuffer(job.sample) else { return }
                 let filtered = filter.render(job.sample, for: job.display, detail: job.detail)
                 guard let fitted = CMSampleBufferGetImageBuffer(filtered),
+                      VideoColor.isUsable(fitted),
                       let image = StillRenderer.softwareImage(fitted) else { return }
                 lock.lock()
                 if epoch == job.epoch {
+                    // Two frames can straddle one refresh under Wi-Fi jitter.
+                    // Keep one extra only for a short burst. A backlog always
+                    // collapses to the newest complete frame.
+                    if let previous = ready, job.received - previous.received < 1.0 / 60.0,
+                       previous.source !== source {
+                        earlier = previous
+                    } else {
+                        earlier = nil
+                    }
                     ready = Image(pixels: image, source: source, received: job.received)
                 }
+                let callback = ready == nil ? nil : onReady
+                if callback != nil { onReady = nil }
                 lock.unlock()
+                if let callback { DispatchQueue.main.async(execute: callback) }
             }
         }
     }
 
-    func take() -> Image? {
+    func take(now: CFTimeInterval = CACurrentMediaTime(), interactive: Bool = false,
+              ifEmpty: (() -> Void)? = nil) -> Image? {
         lock.lock()
-        defer { ready = nil; lock.unlock() }
+        defer { lock.unlock() }
+        onReady = ready == nil ? ifEmpty : nil
+        if let burst = earlier {
+            earlier = nil
+            // A presentation tick and a jittery packet arrival can cross.
+            // Preserve the pair only while both are fresh. During interaction
+            // use the freshest image, without adding a frame of input latency.
+            if !interactive, now - burst.received <= 0.026,
+               let latest = ready, now - latest.received < 1.0 / 60.0 { return burst }
+        }
+        defer { ready = nil }
         return ready
     }
 
@@ -200,7 +253,10 @@ final class AirPlayImageQueue: @unchecked Sendable {
         lock.lock()
         epoch &+= 1
         next = nil
+        second = nil
         ready = nil
+        earlier = nil
+        onReady = nil
         input = .zero
         lock.unlock()
     }
@@ -221,6 +277,9 @@ final class AirPlayDisplay: NSObject {
     private var lastTick: CFTimeInterval = 0
     private var startTime: CFTimeInterval = 0
     private var shown = 0
+    private var submitted = 0
+    private var interactiveUntil: CFTimeInterval = 0
+    private var slot: UInt = 0
     private var elapsed: CFTimeInterval = 0
     private var probe: FrameChangeProbe?
     private(set) var active = false
@@ -251,10 +310,14 @@ final class AirPlayDisplay: NSObject {
         startTime = CACurrentMediaTime()
         lastTick = 0
         shown = 0
+        submitted = 0
+        interactiveUntil = 0
         elapsed = 0
         if #available(macOS 14.0, *) {
             let link = view.displayLink(target: self, selector: #selector(tick(_:)))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+            let maximum = view.window?.screen?.maximumFramesPerSecond ?? 60
+            let rate = Float(maximum > 0 ? min(60, maximum) : 60)
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: 60, preferred: rate)
             link.add(to: .main, forMode: .common)
             displayLink = link
         }
@@ -267,8 +330,14 @@ final class AirPlayDisplay: NSObject {
 
     func submit(_ sample: CMSampleBuffer) {
         guard active else { return }
+        submitted += 1
         last = sample
         images.submit(sample, display: requestedSize, detail: currentDetail)
+    }
+
+    func noteInput() {
+        guard active else { return }
+        interactiveUntil = CACurrentMediaTime() + 0.16
     }
 
     @objc private func tick(_ sender: Any) {
@@ -278,12 +347,28 @@ final class AirPlayDisplay: NSObject {
 
     @objc private func fallbackTick() {
         let now = CACurrentMediaTime()
-        guard displayLink == nil || now - (lastTick == 0 ? startTime : lastTick) > 0.1 else { return }
+        guard displayLink == nil || now - (lastTick == 0 ? startTime : lastTick) > 0.04 else { return }
         present(now: now)
     }
 
     private func present(now: CFTimeInterval) {
-        guard active, let image = images.take() else { return }
+        guard active else { return }
+        slot &+= 1
+        let ticket = slot
+        let interactive = now < interactiveUntil
+        // If the display link just missed a touch response, allow one commit
+        // in this still-empty refresh slot as soon as conversion completes.
+        let wake: (() -> Void)? = interactive || layer.isHidden ? { [weak self] in
+            guard let self, self.active, self.slot == ticket else { return }
+            let time = CACurrentMediaTime()
+            guard let image = self.images.take(now: time, interactive: true) else { return }
+            self.commit(image, now: time)
+        } : nil
+        guard let image = images.take(now: now, interactive: interactive, ifEmpty: wake) else { return }
+        commit(image, now: now)
+    }
+
+    private func commit(_ image: AirPlayImageQueue.Image, now: CFTimeInterval) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.contents = image.pixels
@@ -293,17 +378,20 @@ final class AirPlayDisplay: NSObject {
         shown += 1
         elapsed += now - image.received
         if now - startTime >= 10 {
-            Log.info(String(format: "AirPlay video: %.1f fps presented, %.1f ms after decode, %dx%d %@",
+            Log.info(String(format: "AirPlay video: %.1f fps presented, %.1f ms after decode, %dx%d %@, %d shown / %d submitted",
                 Double(shown) / (now - startTime), 1000 * elapsed / Double(shown),
-                image.pixels.width, image.pixels.height, now - lastTick < 0.1 ? "display link" : "timer"))
+                image.pixels.width, image.pixels.height, now - lastTick < 0.04 ? "display link" : "timer",
+                shown, submitted))
             startTime = now
             shown = 0
+            submitted = 0
             elapsed = 0
         }
     }
 
     func stop() {
         active = false
+        slot &+= 1
         if #available(macOS 14.0, *) { (displayLink as? CADisplayLink)?.invalidate() }
         displayLink = nil
         fallback?.invalidate()

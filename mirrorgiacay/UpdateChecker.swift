@@ -1,6 +1,6 @@
 import AppKit
 
-/// Manual check for published mirrorgiacay releases.
+/// Manual check for published MirrorGiaCay releases.
 @MainActor
 enum UpdateChecker {
     static let latestReleaseAPI = URL(string: "https://api.github.com/repos/xnpty/mirrorgiacay/releases/latest")!
@@ -20,15 +20,15 @@ enum UpdateChecker {
             switch result {
             case .success(nil):
                 tell(L("No releases yet", "Chưa có bản phát hành"),
-                     L("You’re using mirrorgiacay \(currentVersion).",
-                       "Bạn đang dùng mirrorgiacay \(currentVersion)."))
+                     L("You’re using MirrorGiaCay \(currentVersion).",
+                       "Bạn đang dùng MirrorGiaCay \(currentVersion)."))
             case .success(let release?):
                 if isNewer(release.version, than: currentVersion) {
                     offer(release)
                 } else {
                     tell(L("No newer release", "Chưa có phiên bản mới"),
-                         L("You’re using mirrorgiacay \(currentVersion).",
-                           "Bạn đang dùng mirrorgiacay \(currentVersion)."))
+                         L("You’re using MirrorGiaCay \(currentVersion).",
+                           "Bạn đang dùng MirrorGiaCay \(currentVersion)."))
                 }
             case .failure(let error):
                 tell(L("Couldn't check for releases", "Không thể kiểm tra phiên bản"), error.localizedDescription)
@@ -54,7 +54,7 @@ enum UpdateChecker {
     static func fetchLatest(_ done: @escaping @MainActor (Result<Release?, Error>) -> Void) {
         var request = URLRequest(url: latestReleaseAPI, timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("mirrorgiacay/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("MirrorGiaCay/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: request) { data, response, error in
             let result: Result<Release?, Error>
             if let error {
@@ -70,7 +70,7 @@ enum UpdateChecker {
                 result = .success(Release(version: version, page: page))
             } else {
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                result = .failure(NSError(domain: "mirrorgiacay", code: status, userInfo: [
+                result = .failure(NSError(domain: "MirrorGiaCay", code: status, userInfo: [
                     NSLocalizedDescriptionKey: "GitHub didn't answer as expected (status \(status)). Try again later.",
                 ]))
             }
@@ -85,7 +85,7 @@ enum UpdateChecker {
 
     private static func offer(_ release: Release) {
         let alert = NSAlert()
-        alert.messageText = L("mirrorgiacay \(release.version) is available", "Đã có mirrorgiacay \(release.version)")
+        alert.messageText = L("MirrorGiaCay \(release.version) is available", "Đã có MirrorGiaCay \(release.version)")
         alert.informativeText = L("You’re using version \(currentVersion). View the changes before updating.",
                                   "Bạn đang dùng phiên bản \(currentVersion). Xem các thay đổi trước khi cập nhật.")
         alert.addButton(withTitle: L("View Release", "Xem phiên bản"))

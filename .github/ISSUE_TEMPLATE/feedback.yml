@@ -1,11 +1,11 @@
 name: Góp ý
-description: Đề xuất thay đổi cho mirrorgiacay.
+description: Đề xuất thay đổi cho MirrorGiaCay.
 title: "[Góp ý] "
 body:
   - type: textarea
     id: request
     attributes:
-      label: Bạn muốn làm gì với mirrorgiacay?
+      label: Bạn muốn làm gì với MirrorGiaCay?
       description: Chia sẻ một tình huống cụ thể. Nội dung ở đây là công khai nên hãy bỏ thông tin cá nhân và mã ghép đôi.
     validations:
       required: true

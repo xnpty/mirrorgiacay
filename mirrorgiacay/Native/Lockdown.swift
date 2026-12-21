@@ -1,6 +1,6 @@
 import Foundation
 
-/// How mirrorgiacay reaches ports on the iPhone: through usbmuxd over the cable, or straight over Wi-Fi.
+/// How MirrorGiaCay reaches ports on the iPhone: through usbmuxd over the cable, or straight over Wi-Fi.
 enum PhoneLink {
     case usb(USBMux.Device)
     case wifi(WiFiAddress)
@@ -17,7 +17,7 @@ enum PhoneLink {
 }
 
 /// lockdownd on the iPhone (port 62078, through usbmuxd or over Wi-Fi): plist requests with a 4-byte big-endian
-/// length, switched to TLS after StartSession. Only what mirrorgiacay needs: values, Developer Mode, and starting
+/// length, switched to TLS after StartSession. Only what MirrorGiaCay needs: values, Developer Mode, and starting
 /// services. Nothing here pairs; it uses the pair record macOS saved when the phone was trusted. The one setting it
 /// can change is "Show this iPhone when on Wi-Fi", and only when the user clicks to turn it on.
 final class Lockdown {
@@ -138,7 +138,7 @@ final class Lockdown {
 
     func request(_ message: [String: Any]) throws -> [String: Any] {
         var dict = message
-        dict["Label"] = "mirrorgiacay"
+        dict["Label"] = "MirrorGiaCay"
         try Self.sendPlist(dict, on: stream)
         return try Self.receivePlist(from: stream)
     }

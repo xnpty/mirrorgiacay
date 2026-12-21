@@ -55,10 +55,16 @@ codesign --force --timestamp=none -s - "$out/libcrypto.3.dylib"
 cp -f "$dep/Bridge/"AirPlayReceiverBridge.{h,mm} "$dep/AirPlay/dnssd.c" "$dep/Services/AirPlayReceiverService.swift" "$out/"
 # Apply the pinned local-network adapter only to the generated build copies.
 patch -s -d "$out" -p1 < "$PWD/Receiver/ServiceRecords.patch"
-cp -f "$dep/AirPlay"/{httpd,raop,raop_rtp,raop_rtp_mirror,raop_ntp}.c "$out/"
+cp -f "$dep/AirPlay"/{httpd,raop,raop_buffer,raop_rtp,raop_rtp_mirror,raop_ntp}.c "$out/"
 patch -s -d "$out" -p1 < "$PWD/Receiver/Shutdown.patch"
 cp -f "$dep"/Audio/*.swift "$out/"
 patch -s -d "$out" -p1 < "$PWD/Receiver/AudioOutput.patch"
+sed -i '' '/private let queue = DispatchQueue/s/label: "[^"]*"/label: "local.mirrorgiacay.audio"/' "$out/AudioPlaybackEngine.swift"
+patch -s -d "$out" -p1 < "$PWD/Receiver/Sender.patch"
+patch -s -d "$out" -p1 < "$PWD/Receiver/AudioTransport.patch"
+mkdir -p "$out/Video"
+cp -f "$dep"/Video/*.swift "$out/Video/"
+patch -s -d "$out/Video" -p1 < "$PWD/Receiver/CompleteFrames.patch"
 
 # Use a square ceiling so a portrait phone has the same long-side budget
 # as landscape. The sender chooses the actual picture size and aspect ratio.
@@ -88,7 +94,7 @@ for cpu in x86_64 arm64; do
         relative="${src#$dep/AirPlay/}"
         object="$obj/${relative//\//_}.o"
         case "$relative" in
-            dnssd.c|httpd.c|raop.c|raop_rtp.c|raop_rtp_mirror.c|raop_ntp.c) src="$out/$relative" ;;
+            dnssd.c|httpd.c|raop.c|raop_buffer.c|raop_rtp.c|raop_rtp_mirror.c|raop_ntp.c) src="$out/$relative" ;;
         esac
         if [[ ! -f "$object" || "$src" -nt "$object" || "$0" -nt "$object" || "$library" -nt "$object" ]]; then
             clang $common -DOPENSSL_API_COMPAT=0x10101000L -fno-strict-aliasing -Wno-deprecated-declarations \
@@ -106,7 +112,7 @@ for cpu in x86_64 arm64; do
         -parse-as-library -whole-module-optimization -module-name AirPlayLink -emit-library -emit-module \
         -emit-module-path "$out/AirPlayLink.swiftmodule/$cpu-apple-macos.swiftmodule" \
         -Xlinker -install_name -Xlinker '@rpath/libAirPlayLink.dylib' -Xlinker -rpath -Xlinker '@loader_path' \
-        "$out/AirPlayReceiverService.swift" "$dep"/Domain/*.swift "$out"/{AirPlayAudioFormat,AudioPacketDecoder,AudioPlaybackEngine}.swift "$dep"/Video/*.swift \
+        "$out/AirPlayReceiverService.swift" "$dep"/Domain/*.swift "$out"/{AirPlayAudioFormat,AudioPacketDecoder,AudioPlaybackEngine}.swift "$out"/Video/*.swift \
         Receiver/*.swift "$obj/bridge.o" $objects "$out/libcrypto.3.dylib" \
         -lc++ -framework AppKit -framework IOKit -framework SystemConfiguration -o "$obj/libAirPlayLink.dylib"
 done

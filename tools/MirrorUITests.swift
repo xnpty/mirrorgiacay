@@ -23,7 +23,8 @@ private final class TestGesture: NSEvent {
     override var scrollingDeltaY: CGFloat { delta.y }
     override var isDirectionInvertedFromDevice: Bool { true }
     override var momentumPhase: NSEvent.Phase { momentum }
-    override var hasPreciseScrollingDeltas: Bool { true }
+    var precise = true
+    override var hasPreciseScrollingDeltas: Bool { precise }
     override var modifierFlags: NSEvent.ModifierFlags { mods }
     override var timestamp: TimeInterval { time }
 }
@@ -34,6 +35,7 @@ private final class RecordingBackend: ControlBackend {
     var isRunning = true
     let supportsMultiTouch = true
     var supportsDirectTyping = true
+    var deviceOSMajor: Int? = 27
     var messages: [[String: Any]] = []
     var requests: [String] = []
     func start(udid: String?) async throws {}
@@ -96,15 +98,19 @@ private enum MirrorUITests {
     static func testMenu(_ controller: MirrorWindowController) {
         let delegate = AppDelegate()
         let main = delegate.buildMenu(for: controller)
-        check(main.items.first?.title == "mirrorgiacay", "app menu name")
+        check(main.items.first?.title == "MirrorGiaCay", "app menu name")
         let about = main.items.first?.submenu?.items.first
         check(about?.action == #selector(AppDelegate.showAbout) && about?.target === delegate, "About menu")
         let project = "xnpty/mirrorgiacay"
         check(MirrorWindowController.repoPage.absoluteString == "https://github.com/\(project)", "source link")
         check(UpdateChecker.latestReleaseAPI.absoluteString == "https://api.github.com/repos/\(project)/releases/latest", "update link")
         check(UpdateChecker.latestReleasePage.absoluteString == "https://github.com/\(project)/releases/latest", "release link")
+        check(UpdateChecker.isNewer("v2.3.4", than: "1.0.0") && UpdateChecker.isNewer("2.3.4", than: "2.0.0") &&
+              !UpdateChecker.isNewer("v2.3.4", than: "2.3.4"), "release update and equal-tag comparison")
         let edit = main.item(withTitle: L("Edit", "Sửa"))?.submenu
-        check(edit?.items.first { $0.action == #selector(MirrorWindowController.composeText) }?.keyEquivalent == "t", "type shortcut")
+        let compose = edit?.items.first { $0.action == #selector(MirrorWindowController.composeText) }
+        check(compose?.keyEquivalent == "t" && compose?.isHidden == true && compose?.target === controller,
+              "manual editor hidden until a supported older phone connects")
         check(edit?.items.first { $0.action == #selector(MirrorView.paste(_:)) }?.keyEquivalent == "v", "paste shortcut")
         let device = main.item(withTitle: L("Device", "Thiết bị"))?.submenu
         check(device?.items.contains { $0.action == #selector(MirrorWindowController.useAppleMirroring) } == true, "system app handoff")
@@ -131,7 +137,7 @@ private enum MirrorUITests {
         check(levels.allSatisfy { $0.target === controller }, "sharpness directed to phone")
         for item in levels { _ = controller.validate(item) }
         check(levels.filter { $0.state == .on }.map(\.tag) == [PictureDetail.current.rawValue], "one active sharpness")
-        print("Checked mirrorgiacay menus, shortcuts and active video setting")
+        print("Checked MirrorGiaCay menus, shortcuts and active video setting")
     }
 
     static func testGeometry() {
@@ -184,7 +190,7 @@ private enum MirrorUITests {
             root.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined()
         }
         check(receiver.active && !receiver.connected && !receiver.streaming, "error stays visible without becoming a stream")
-        check(text().contains("-65555") && !text().contains("mirrorgiacay-ABCD"), "no false advertisement")
+        check(text().contains("-65555") && !text().contains("MirrorGiaCay-ABCD"), "no false advertisement")
         check(visibleButtons().count == 3, "stop, settings and retry")
         for button in visibleButtons() { check(root.bounds.contains(button.frame), "airplay action in bounds") }
         save(root.superview ?? root, name: "AirPlayBlocked")
@@ -196,14 +202,171 @@ private enum MirrorUITests {
         check(visibleButtons().count == 2 && text().contains("Listener failed"), "other failures omit permission settings")
         visibleButtons().last?.performClick(nil)
         _ = receiver.previewPanel(near: window, failure: nil)
-        check(text().contains("mirrorgiacay-ABCD"), "show exact name only when advertised")
+        check(text().contains("MirrorGiaCay-ABCD"), "show exact name only when advertised")
         check(visibleButtons().count == 2 && visibleButtons().last?.isEnabled == false, "no unpaired gestures")
         receiver.canControl = true
         check(visibleButtons().last?.isEnabled == true, "paired Control Center button")
+        root.window?.appearance = NSAppearance(named: .aqua)
+        save(root.superview ?? root, name: "AirPlayLight")
+        root.window?.appearance = NSAppearance(named: .darkAqua)
         save(root.superview ?? root, name: "AirPlayReady")
         visibleButtons().first?.performClick(nil)
         check(!receiver.active && !receiver.streaming, "stop from panel")
         print("Checked AirPlay permission, retry, pairing instructions and stop")
+    }
+
+    static func testPhoneSwitching() {
+        let defaults = UserDefaults.standard
+        let keys = ["wifiPhoneUDID", "wifiPhoneName", "lastProductType", "controlEnabled", "wdaURL"]
+        let saved = keys.map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        for key in keys { defaults.removeObject(forKey: key) }
+        defaults.set("iPhone14,5", forKey: "lastProductType")
+        let first = WiFiAddress(text: "192.0.2.12")!, second = WiFiAddress(text: "192.0.2.22")!
+        let v6 = WiFiAddress(text: "2001:db8::111")!
+        let mapped = WiFiAddress(text: "::ffff:192.0.2.22")!
+        check(first.host != second.host && mapped.host == second.host, "IPv4 and IPv6 mapped address identity")
+        check(WiFiAddress(peer: first.host)?.text == first.text, "IPv4 sender round trip")
+        check(WiFiAddress(peer: v6.host)?.text == v6.text, "IPv6 sender round trip")
+        check(WiFiAddress(peer: WiFiAddress(text: "fe80::1234")!.host) == nil, "link-local IPv6 needs an interface")
+        check(WiFiAddress(sockaddr: Data(first.sockaddr.prefix(5))) == nil, "short network record rejected")
+        check(WiFiAddress(peer: Data()) == nil, "missing peer rejected")
+        let a = USBMux.Device(deviceID: 1, udid: "01-A", connectionType: "Network", networkAddress: first.sockaddr)
+        let b = USBMux.Device(deviceID: 2, udid: "02-B", connectionType: "Network", networkAddress: second.sockaddr)
+        let c = USBMux.Device(deviceID: 3, udid: "03-C", connectionType: "Network", networkAddress: mapped.sockaddr)
+        let charging = USBMux.Device(deviceID: 4, udid: "01-A", connectionType: "USB")
+        let other = USBMux.Device(deviceID: 5, udid: "02-B", connectionType: "USB")
+        check(PhoneDiscovery.select([a,b], preferred: "01-A", peer: second.host) == .network(b), "second iPhone overrides cached first")
+        check(PhoneDiscovery.select([b,charging,a], preferred: "01a", peer: second.host) == .network(b), "socket peer wins over another charging phone")
+        check(PhoneDiscovery.select([a,b], preferred: nil, peer: nil) == .multiple, "multiple phones with no sender")
+        check(PhoneDiscovery.select([b,c], preferred: "02-B", peer: second.host) == .multiple, "ambiguous address rejected")
+        check(PhoneDiscovery.select([b,b], preferred: nil, peer: nil) == .network(b), "duplicate network records deduplicated")
+        check(PhoneDiscovery.select([other,a], preferred: "01-A", peer: nil) == .usb(other), "new cable when stale Wi-Fi phone remains")
+        check(PhoneDiscovery.select([other,charging], preferred: "01-A", peer: second.host) == .multiple, "never assume the old cable in an AirPlay session")
+        check(PhoneDiscovery.select([b], preferred: "01-A", peer: second.host) == .network(b), "new network phone without USB")
+        check(PhoneDiscovery.select([a], preferred: "02-B", peer: nil) == .none,
+              "unplugging B does not switch input back to A")
+        check(PhoneDiscovery.select([a], preferred: nil, peer: second.host) == .none,
+              "unrelated Wi-Fi phone cannot become the new selection")
+        check(USBMux.usbDevice(in: [other, charging, a], matching: "01a") == charging, "match USB device by capture ID")
+        check(USBMux.usbDevice(in: [other, a], matching: "01a") == nil, "a different cable cannot receive input")
+        check(USBMux.usbDevice(in: [other, charging], matching: nil) == nil, "no implicit first phone")
+        check(USBMux.usbDevice(in: [other, a], matching: nil) == other, "single USB device when no identifier is provided")
+        check(VirtualKeyboard.streamFlag(for: "02-B") == VirtualKeyboard.streamFlag(for: "02b") &&
+              VirtualKeyboard.streamFlag(for: "01-A") != VirtualKeyboard.streamFlag(for: "02-B"),
+              "keyboard activity and recovery follow the correct device")
+        check(PhoneDiscovery.matches(udid: "02b", selected: b.udid, host: mapped.host, peer: second.host), "verified peer can receive input")
+        check(!PhoneDiscovery.matches(udid: a.udid, selected: b.udid, host: second.host, peer: second.host), "wrong device at same address refused")
+        check(!PhoneDiscovery.matches(udid: a.udid, selected: a.udid, host: first.host, peer: second.host), "old paired device cannot receive new sender input")
+        check(!PhoneDiscovery.matches(udid: a.udid, selected: a.udid, host: first.host, peer: nil), "no routing by device name alone")
+        check(AirPlaySession.senderProductType("iPhone16,2") == "iPhone16,2", "iPhone product code")
+        check(AirPlaySession.senderProductType("Custom iPhone 13") == nil, "a display name cannot select a model")
+        check(DeviceSpec.modelName(productType: "iPhone99,9") == "iPhone", "unknown model has generic name")
+        let controller = MirrorWindowController()
+        check(controller.testingModelName == "iPhone", "ignore a cached iPhone 13 before discovery")
+        var frame: CVPixelBuffer?
+        precondition(CVPixelBufferCreate(nil, 360, 780, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, nil, &frame) == 0)
+        let pixel = frame!
+        CVPixelBufferLockBaseAddress(pixel, [])
+        for plane in 0...1 {
+            memset(CVPixelBufferGetBaseAddressOfPlane(pixel, plane), 128,
+                   CVPixelBufferGetBytesPerRowOfPlane(pixel, plane) * CVPixelBufferGetHeightOfPlane(pixel, plane))
+        }
+        CVPixelBufferUnlockBaseAddress(pixel, [])
+        let old = RecordingBackend()
+        controller.remote.connectForTesting(old)
+        let (session, panel) = controller.previewAirPlay(model: "iPhone16,2", address: second.host, frame: pixel)
+        check(controller.testingModelName == "iPhone 15 Pro Max", "sender model replaces cached model")
+        check(controller.source == .wifi && session.streaming && session.last === pixel, "unpaired video stays live")
+        check(!old.isRunning && !controller.remote.state.isReady, "old control session detached before first frame")
+        check(controller.controlEnabled && controller.testingPairingCheck, "continue discovery after AirPlay starts")
+        let menu = NSMenuItem(title: "", action: #selector(MirrorWindowController.toggleControl), keyEquivalent: "k")
+        _ = controller.validate(menu)
+        check(menu.state == .mixed && menu.title.contains("iPhone"), "menu reports setup pending")
+        var incorrect = [String]()
+        controller.remote.onToast = { incorrect.append($0) }
+        controller.remote.liveTouch(.down, atNormalized: .init(x: 0.4, y: 0.4))
+        controller.remote.key(.text("try"))
+        check(incorrect.isEmpty && old.messages.isEmpty && session.showingHelpForTesting, "no false off toast or leaked input")
+        controller.toggleControl()
+        check(controller.controlEnabled && session.streaming && session.last === pixel, "Command-K during setup leaves video and control preference on")
+        let buttons = all(panel, NSButton.self)
+        func press(_ label: String) {
+            let action = buttons.first { $0.title == label && !$0.isHidden }
+            check(action != nil && action?.isEnabled == true, "action available \(label)")
+            action?.performClick(nil)
+        }
+        press(L("View Only", "Chỉ xem"))
+        check(!controller.controlEnabled && !controller.testingPairingCheck && session.controlSetup == .viewOnly, "respect view only")
+        controller.remote.key(.text("discard"))
+        check(!controller.controlEnabled && session.streaming, "a key doesn't enable control")
+        press(ControlSetup.viewOnly.button)
+        check(controller.controlEnabled && controller.testingPairingCheck, "re-enable control with same video")
+        let setupSteps: [ControlSetup] = [.pair,.wirelessPairing,.multiple,.trust,.developerMode,.enableWiFi,.enablingWiFi,.searching,.notFound,.connecting,.preparing("Preparing…"),.problem("Check Wi-Fi."),.viewOnly]
+        for step in setupSteps {
+            session.updateControlSetup(step)
+            let text = all(panel, NSTextField.self)
+            check(text.contains { $0.stringValue == step.title }, "setup title \(step)")
+            check(text.contains { $0.stringValue == step.detail }, "setup instructions \(step)")
+            check(buttons.contains { !$0.isHidden && $0.title == step.button && $0.isEnabled == !step.busy }, "setup action \(step)")
+            let visible = buttons.filter { !$0.isHidden }
+            for (i, button) in visible.enumerated() {
+                check(panel.bounds.contains(button.frame), "control button inside panel")
+                check(!visible.dropFirst(i+1).contains { button.frame.intersects($0.frame) }, "buttons don't overlap")
+            }
+            if step == .developerMode { save(panel.superview ?? panel, name: "AirPlayDeveloper") }
+            if step == .enableWiFi { save(panel.superview ?? panel, name: "AirPlayControl") }
+            if step == .notFound { save(panel.superview ?? panel, name: "AirPlayNetwork") }
+        }
+        session.updateControlSetup(.searching)
+        session.showPlaybackIssue("H.264 decoder stalled")
+        session.updateControlSetup(.notFound)
+        check(all(panel, NSTextField.self).contains { $0.stringValue == L("Video paused", "Video đang tạm dừng") },
+              "input progress leaves recovery instructions visible")
+        session.receive(pixel)
+        check(session.controlSetup == .notFound && all(panel, NSTextField.self).contains { $0.stringValue == ControlSetup.notFound.title },
+              "most recent setup status returns after video recovers")
+        let current = RecordingBackend()
+        controller.remote.connectForTesting(current)
+        check(session.canControl && session.controlSetup == nil && !session.showingHelpForTesting, "ready dismisses only setup help")
+        check(!controller.testingPairingCheck, "idle device checks stop once ready")
+        controller.remote.liveTouch(.down, atNormalized: CGPoint(x: 0.5, y: 0.4))
+        controller.remote.liveTouch(.up, atNormalized: CGPoint(x: 0.5, y: 0.4))
+        controller.remote.key(.text("Tiếng Việt"))
+        check(current.ops == ["down", "up", "type"] && old.messages.isEmpty, "only new target receives current input")
+        controller.toggleControl()
+        check(!controller.controlEnabled && !current.isRunning && session.streaming, "Command-K while ready turns input off")
+        session.stop()
+        check(session.peer == nil && session.productType == nil && !session.streaming, "sender identity expires with session")
+        check(controller.testingModelName == "iPhone", "no stale model after disconnect")
+        print("Checked Wi-Fi device handoff, sender binding, delayed pairing, view only, no leaked input and setup panel")
+    }
+
+    static func testControlStates() {
+        typealias Input = RemoteControl.State
+        let live = WirelessSession.State.live(name: "iPhone")
+        func step(_ wifi: WirelessSession.State, _ cable: ControlSetup.Cable = .nothing,
+                  _ input: Input = .off, enabled: Bool = true, hasPhone: Bool = true,
+                  busy: Bool = false, wireless: Bool = false, progress: String? = nil) -> ControlSetup? {
+            ControlSetup.pending(enabled: enabled, input: input, hasPhone: hasPhone, cable: cable,
+                                 wireless: wifi, enablingWiFi: busy, canPairWirelessly: wireless, progress: progress)
+        }
+        check(step(.off, hasPhone: false) == .pair, "fresh Mac")
+        check(step(.off, hasPhone: false, wireless: true) == .wirelessPairing, "nearby pairing available")
+        check(step(.needsCable(name: "Phone")) == .pair, "unpaired device")
+        check(step(.off, .untrusted) == .trust, "approve this Mac")
+        check(step(.off, .needsWiFiSwitch(udid: "A", name: "Phone")) == .enableWiFi, "Wi-Fi disabled for this device")
+        check(step(.off, .ready, busy: true) == .enablingWiFi, "one write per user action")
+        check(step(.developerModeOff(name: "Phone")) == .developerMode, "Developer Mode on this iPhone")
+        check(step(.notFound(name: "Phone"), .nothing, .noPhone) == .notFound, "identify missing wireless control")
+        check(step(.connecting(name: "Phone"), progress: "Download") == .preparing("Download"), "download progress stays visible")
+        check(step(.searching(name: "Phone")) == .searching, "searching for phone")
+        check(step(live, .ready, .noPhone) == .connecting, "wait for input readiness")
+        check(step(live, .ready, .failed("issue")) == .problem("issue"), "show actual input error")
+        check(step(live, .ready, .ready(iOS: nil)) == nil, "ready")
+        check(step(.off, .untrusted, enabled: false) == .viewOnly, "control explicitly off")
+        check(WirelessSession.setupFailure("Apple's signing server refused: test") != nil, "signing failures distinguished from discovery")
+        check(WirelessSession.setupFailure("NOTFOUND") == nil, "no false signing status")
     }
 
     static func testTurn(_ window: NSWindow) {
@@ -233,6 +396,15 @@ private enum MirrorUITests {
         }
         receiver.onStop = { wasLive in if wasLive { resumed += 1 } }
         receiver.receive(portrait)
+        for missing in [1, 4] {
+            let damaged = frame(780, 360, 92)
+            CVPixelBufferLockBaseAddress(damaged, [])
+            let length = CVPixelBufferGetBytesPerRowOfPlane(damaged, 1) * CVPixelBufferGetHeightOfPlane(damaged, 1)
+            memset(CVPixelBufferGetBaseAddressOfPlane(damaged, 1), 0, length / missing)
+            CVPixelBufferUnlockBaseAddress(damaged, [])
+            receiver.receive(damaged)
+            check(receiver.last === portrait && firsts == [true], "retain last good image on partially cleared UV plane")
+        }
         receiver.receive(landscape)
         check(firsts == [true,false] && receiver.last === landscape, "AirPlay live state")
         receiver.stop()
@@ -253,6 +425,46 @@ private enum MirrorUITests {
             let latest = queue.take()
             check(latest?.source === landscape && latest?.pixels.height == 180, "latest orientation wins")
             check(queue.take() == nil, "no queue of stale frames")
+            var copy: CMSampleBuffer?
+            var time = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+            let nextFrame = frame(360, 780, 142)
+            let result = CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: nextFrame,
+                formatDescription: CMSampleBufferGetFormatDescription(samples[0])!, sampleTiming: &time, sampleBufferOut: &copy)
+            if result == noErr, let copy {
+                for age in [0.013, 0.020, 0.042] {
+                    queue.submit(samples[0], display: .zero, detail: .original, received: 10)
+                    queue.finishWork()
+                    queue.submit(copy, display: .zero, detail: .original, received: 10.008)
+                    queue.finishWork()
+                    if age < 0.026 {
+                        check(queue.take(now: 10 + age)?.source === portrait, "short burst uses the current refresh")
+                    }
+                    check(queue.take(now: 10 + age + 0.017)?.source === nextFrame, "newest frame survives a burst")
+                    check(queue.take() == nil, "an old burst cannot add latency")
+                }
+                queue.submit(samples[0], display: .zero, detail: .original, received: 2)
+                queue.submit(copy, display: .zero, detail: .original, received: 2.009)
+                queue.finishWork()
+                check(queue.take(now: 2.015, interactive: true)?.source === nextFrame && queue.take() == nil,
+                      "interactive frame bypasses a queued burst")
+                var ready = 0
+                check(queue.take(interactive: true, ifEmpty: { ready += 1 }) == nil, "empty interactive refresh")
+                queue.submit(copy, display: .zero, detail: .original)
+                queue.finishWork()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                check(ready == 1 && queue.take()?.source === nextFrame, "wake on first prepared touch response")
+                var paced = 0
+                for i in 0..<60 {
+                    let t = 1 + Double(i) / 30
+                    queue.submit(samples[0], display: .zero, detail: .original, received: t + 0.001)
+                    queue.submit(copy, display: .zero, detail: .original, received: t + 0.014)
+                    queue.finishWork()
+                    if queue.take(now: t + 1.0/60.0)?.source === portrait { paced += 1 }
+                    if queue.take(now: t + 2.0/60.0)?.source === nextFrame { paced += 1 }
+                }
+                check(paced == 120, "120/120 unique ordered images across jittery 60 Hz refreshes")
+                print("Checked \(paced)/120 ordered pictures with uneven arrival times and immediate touch priority")
+            } else { check(false, "second sample for simulated Wi-Fi burst") }
             for (image, level) in [(old,191),(latest,98)] {
                 guard let image, let data = image.pixels.dataProvider?.data,
                       let base = CFDataGetBytePtr(data) else { check(false,"image bytes"); continue }
@@ -343,8 +555,8 @@ private enum MirrorUITests {
         check(win.firstResponder === chooser, "chooser receives keyboard")
         check(choices.isEmpty && controller.connection == nil, "no implicit capture")
         check(chooser.bounds.size == phone.bounds.size, "chooser fits phone")
-        check(win.title == "mirrorgiacay", "app name in the window title")
-        check(all(chooser, NSTextField.self).contains { $0.stringValue == "mirrorgiacay" }, "app name in the chooser")
+        check(win.title == "MirrorGiaCay", "app name in the window title")
+        check(all(chooser, NSTextField.self).contains { $0.stringValue == "MirrorGiaCay" }, "app name in the chooser")
         let host = root as! PhoneWindowRoot
         host.onPointer?(CGPoint(x: root.bounds.midX, y: root.bounds.maxY - 6))
         root.layoutSubtreeIfNeeded()
@@ -425,7 +637,10 @@ private enum MirrorUITests {
         key(36)
         key(36)
         check(choices.count == 1 && choices.first == .wifi, "arrow, return, exactly once")
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let limit = Date().addingTimeInterval(1.0)
+        while ConnectionChooser.isShowing(on: win) && Date() < limit {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
         check(!ConnectionChooser.isShowing(on: win), "chooser removed")
         print("Checked startup, USB/Wi-Fi, compact layout and keyboard input")
     }
@@ -496,20 +711,43 @@ private enum MirrorUITests {
         remote.paste(input)
         check(backend.ops == ["paste"] && backend.messages.first?["text"] as? String == input, "one direct Unicode paste")
         backend.reset()
+        let delegate = AppDelegate()
+        let menu = delegate.buildMenu(for: controller)
+        let compose = menu.item(withTitle: L("Edit", "Sửa"))!.submenu!.items.first {
+            $0.action == #selector(MirrorWindowController.composeText)
+        }!
+        check(!controller.validate(compose) && compose.isHidden, "iOS 27 direct keyboard hides manual editor")
         backend.supportsDirectTyping = false
-        var initial: [String] = []
-        let saved = phone.onComposeText
-        phone.onComposeText = { initial.append($0) }
-        key(0, "a")
-        phone.insertText(input, replacementRange: NSRange(location: NSNotFound, length: 0))
-        check(initial == ["a", input] && backend.ops.isEmpty, "composer sees initial characters without sending them")
-        phone.onComposeText = saved
+        var hints = 0
+        let saved = remote.onKeyboardUnavailable
+        remote.onKeyboardUnavailable = { hints += 1 }
+        let originalFocus = win.firstResponder
+        let windows = NSApp.windows.count
+        for major: Int? in [27, 28, nil, 26, 18, 17] {
+            backend.deviceOSMajor = major
+            let manual = (major ?? 27) < 27
+            check(controller.validate(compose) == manual && compose.isHidden != manual,
+                  "manual editor gated by known OS version")
+            if !manual { controller.composeText() }
+            for code: UInt16 in [51, 53, 123, 36] { key(code, "") }
+            key(0, "a")
+            phone.insertText(input, replacementRange: NSRange(location: NSNotFound, length: 0))
+            check(NSApp.windows.count == windows && win.firstResponder === originalFocus && backend.ops.isEmpty,
+                  "no automatic editor, stolen focus or clipboard writes on key or Unicode input")
+        }
+        check(hints == 1, "one keyboard hint per connection")
+        remote.onKeyboardUnavailable = saved
+        remote.paste(input)
+        check(backend.ops == ["copy"] && backend.messages.first?["text"] as? String == input, "explicit clipboard fallback")
+        backend.reset()
         var copies = 0
         remote.onTextCopied = { copies += 1 }
         let session = remote.textSession
-        let draft = PhoneTyping(initial: input, clipboardOnly: true) { value in
+        let draft = PhoneTyping { value in
             if let value { remote.sendDraft(value, session: session) }
         }
+        check(draft.editor.string.isEmpty, "manual editor starts with a blank draft")
+        draft.editor.insertText(input, replacementRange: NSRange(location: 0, length: 0))
         check(draft.editor.string == input && draft.editor.selectedRange().location == input.utf16.count, "Mac editor input and selection")
         if let root = draft.window?.contentView { save(root.superview ?? root, name: "Keyboard") }
         draft.sendText()
@@ -520,10 +758,13 @@ private enum MirrorUITests {
         backend.onReply?("copy", 2.0, ["ok": true])
         check(copies == 1, "acknowledge confirmed copy")
         var cancelled = false
-        let cancel = PhoneTyping(initial: "hi", clipboardOnly: false) { value in cancelled = value == nil }
+        let cancel = PhoneTyping { value in cancelled = value == nil }
+        cancel.editor.string = "hi"
         cancel.cancelText()
         check(cancelled && cancel.editor.string.isEmpty, "cancel draft")
         let second = RecordingBackend()
+        second.supportsDirectTyping = false
+        second.deviceOSMajor = 26
         remote.connectForTesting(second)
         check(!remote.sendDraft(input, session: session) && second.ops.isEmpty, "no stale drafts after reconnect")
         let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -578,6 +819,31 @@ private enum MirrorUITests {
         event.delta.y = 25
         phone.scrollWheel(with: event)
         check(mock.messages.isEmpty, "no second swipe for Mac inertia")
+        event.momentum = []
+        event.mods = []
+        event.precise = false
+        event.gesturePhase = []
+        event.delta.y = 1
+        phone.scrollWheel(with: event)
+        check(mock.ops == ["down", "move"], "first wheel event moves immediately")
+        event.time += 0.012
+        phone.scrollWheel(with: event)
+        check(mock.ops == ["down", "move", "move"], "wheel burst streams one finger")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.10))
+        check(mock.ops == ["down", "move", "move", "up"], "only the lift waits for wheel inactivity")
+        mock.reset()
+        phone.scrollWheel(with: event)
+        phone.cancelInteractions()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.10))
+        check(mock.ops == ["down", "move", "up"], "cancelled wheel cannot lift a later gesture")
+        mock.reset()
+        let moves = PendingTouchMoves()
+        let firstMove = moves.move(["x": 10])
+        check(moves.move(["x": 20]) == nil, "coalesce consecutive moves")
+        moves.boundary()
+        let secondMove = moves.move(["x": 50])
+        check(firstMove?()["x"] as? Int == 20 && moves.move(["x": 60]) == nil &&
+              secondMove?()["x"] as? Int == 60, "adjacent gestures keep independent final positions")
         print("Checked two-finger pinch, trackpad rotation, shift-scroll and inertia")
     }
 
@@ -704,7 +970,7 @@ private enum MirrorUITests {
             check(false, "About language selector")
             return
         }
-        check(languages.selectedSegment == 0 && about.window?.title == "About mirrorgiacay", "About defaults to English")
+        check(languages.selectedSegment == 0 && about.window?.title == "About MirrorGiaCay", "About defaults to English")
         check(about.guideURL == MirrorWindowController.repoPage, "English guide URL")
         let fields = all(view, NSTextField.self)
         check(fields.contains { $0.stringValue == "Copyright © 2026 xnpty" }, "primary attribution")
@@ -712,11 +978,11 @@ private enum MirrorUITests {
         save(view, name: "About-EN")
         languages.selectedSegment = 1
         languages.sendAction(languages.action, to: languages.target)
-        check(about.window?.title == "Giới thiệu mirrorgiacay", "Vietnamese About title")
+        check(about.window?.title == "Giới thiệu MirrorGiaCay", "Vietnamese About title")
         check(fields.contains { $0.stringValue.hasPrefix("Phản chiếu và điều khiển") }, "Vietnamese description")
         check(about.guideURL.path.hasSuffix("/blob/main/README.vi.md"), "Vietnamese guide URL")
         check(all(view, NSButton.self).contains { $0.title == "Hướng dẫn" }, "Vietnamese guide button")
-        check(AboutWindow(preferences: defaults).window?.title == "Giới thiệu mirrorgiacay", "About language persists")
+        check(AboutWindow(preferences: defaults).window?.title == "Giới thiệu MirrorGiaCay", "About language persists")
         save(view, name: "About-VI")
         languages.selectedSegment = 0
         languages.sendAction(languages.action, to: languages.target)
@@ -730,6 +996,8 @@ private enum MirrorUITests {
             NSApp.applicationIconImage = icon
         }
         testAbout()
+        testControlStates()
+        testPhoneSwitching()
         testGeometry()
         testWiFiFrames()
         testLaunchIntro()
@@ -760,7 +1028,7 @@ private enum MirrorUITests {
         }
         testChooser(controller, window, phone)
         testTurn(window)
-        phone.showConnecting(to: "iPhone 13 Pro")
+        phone.showConnecting(to: "iPhone")
         save(phone, name: "Connecting")
         phone.showEmptyState(symbol: "cable.connector", title: L("Connect Your iPhone", "Kết nối iPhone"),
                              detail: L("Unlock your iPhone and connect it to this Mac with a USB cable.",

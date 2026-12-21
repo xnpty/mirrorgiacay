@@ -15,6 +15,6 @@
 		<string>_raop._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>mirrorgiacay finds your iPhone on your Wi-Fi network so it can show and control it without the cable. Nothing leaves your network.</string>
+	<string>MirrorGiaCay uses the local network to find your paired iPhone, receive video and sound, and send mouse and keyboard input.</string>
 </dict>
 </plist>

@@ -13,6 +13,7 @@ final class WirelessSession {
         case notFound(name: String)
         /// This Mac has no pairing with the phone (it was never plugged in here, or the pairing was reset).
         case needsCable(name: String)
+        case developerModeOff(name: String)
         case connecting(name: String)
         case live(name: String)
         case failed(name: String, message: String)
@@ -32,8 +33,19 @@ final class WirelessSession {
     /// Progress while the developer disk image loads over Wi-Fi.
     var onStatus: ((String) -> Void)?
 
-    private(set) var state: State = .off {
-        didSet { if state != oldValue { let s = state; DispatchQueue.main.async { self.onStateChange?(s) } } }
+    private var lastState: State = .off
+    private var state: State { lock.lock(); defer { lock.unlock() }; return lastState }
+
+    /// Discovery and decoder callbacks can outlive the device that produced them.
+    private func publish(_ next: State, generation mine: Int) {
+        lock.lock()
+        guard running, mine == generation, next != lastState else { lock.unlock(); return }
+        lastState = next
+        lock.unlock()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.current(mine) else { return }
+            self.onStateChange?(next)
+        }
     }
     /// The Wi-Fi device while connected, for control.
     var device: NativeDevice? { lock.lock(); defer { lock.unlock() }; return currentDevice }
@@ -47,11 +59,23 @@ final class WirelessSession {
     private var size: CGSize = .zero
     private var gotFrame = false
     private var otherVideo = false
+    private var inputPeer: Data?
+
+    /// Continue an existing authenticated tunnel only when it belongs to the
+    /// current sender. Pin future reconnects to that sender as well.
+    func adoptSender(_ peer: Data) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard running, let device = currentDevice, !device.tunnel.isClosed,
+              case .wifi(let address) = device.lockdown.link, address.host == peer,
+              device.has(IndigoHID.serviceName) else { return false }
+        inputPeer = peer
+        return true
+    }
     var externalVideo: Bool {
         get { lock.lock(); defer { lock.unlock() }; return otherVideo }
         set {
             lock.lock()
-            if otherVideo && !newValue { size = .zero; gotFrame = false }
+            if otherVideo && !newValue { size = .zero; gotFrame = false; inputPeer = nil }
             otherVideo = newValue
             lock.unlock()
         }
@@ -61,14 +85,15 @@ final class WirelessSession {
     var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return running }
 
     /// Starts looking for the phone with this UDID (as usbmuxd spells it) and mirroring it. `name`: for messages.
-    func start(udid: String, name: String) {
+    func start(udid: String, name: String, peer: Data? = nil) {
         lock.lock()
         guard !running else { lock.unlock(); return }
         running = true
+        inputPeer = peer
         generation += 1
         let mine = generation
         lock.unlock()
-        state = .searching(name: name)
+        publish(.searching(name: name), generation: mine)
         Log.info("Wi-Fi: looking for the iPhone")
         queue.async { [weak self] in self?.loop(udid: udid, name: name, generation: mine) }
     }
@@ -78,12 +103,13 @@ final class WirelessSession {
         lock.lock()
         guard running else { lock.unlock(); return }
         running = false
+        inputPeer = nil
+        lastState = .off
         generation += 1
         let video = self.video, device = currentDevice
         self.video = nil; currentDevice = nil; latest = nil; gotFrame = false; size = .zero
         lock.unlock()
-        state = .off
-        DispatchQueue.main.async { self.onDeviceChange?(nil) }
+
         Log.info("Wi-Fi: stopped")
         DispatchQueue.global(qos: .userInitiated).async {
             video?.stop()
@@ -95,6 +121,8 @@ final class WirelessSession {
     func stopNow() {
         lock.lock()
         running = false
+        inputPeer = nil
+        lastState = .off
         generation += 1
         let video = self.video, device = currentDevice
         self.video = nil; currentDevice = nil
@@ -122,25 +150,33 @@ final class WirelessSession {
                 misses += 1
                 if text.hasPrefix("NOPAIR") {
                     if misses == 1 { Log.info("Wi-Fi: \(text)") }
-                    state = .needsCable(name: name)
+                    publish(.needsCable(name: name), generation: generation)
                 } else if text.hasPrefix("DISPLAY_UNAVAILABLE") || NativeDevice.versionLimited(text) {
                     if misses == 1 { Log.info("Wi-Fi: display service not supported by this iPhone") }
-                    state = .failed(name: name, message: L(
+                    publish(.failed(name: name, message: L(
                         "This iPhone is paired, but iOS doesn't offer either Wi-Fi display service. Try USB or start AirPlay.",
-                        "iPhone đã ghép đôi nhưng iOS không cung cấp dịch vụ hình ảnh Wi-Fi tương thích. Hãy thử USB hoặc bật AirPlay."))
-                    return
+                        "iPhone đã ghép đôi nhưng iOS không cung cấp dịch vụ hình ảnh Wi-Fi tương thích. Hãy thử USB hoặc bật AirPlay.")), generation: generation)
+                    // AirPlay can arrive later and supply all the video itself.
+                    // Wake this connection once it only needs the input service.
+                    while current(generation) && !externalVideo { Thread.sleep(forTimeInterval: 0.25) }
                 } else if text.hasPrefix("DISPLAY_LOCKED") {
-                    state = .failed(name: name, message: L("Unlock your iPhone to resume Wi-Fi mirroring.",
-                                                          "Mở khóa iPhone để tiếp tục phản chiếu qua Wi-Fi."))
+                    publish(.failed(name: name, message: L("Unlock your iPhone to resume Wi-Fi mirroring.",
+                                                          "Mở khóa iPhone để tiếp tục phản chiếu qua Wi-Fi.")), generation: generation)
                 } else if text.hasPrefix("DEVMODE") {
-                    state = .failed(name: name, message: "Developer Mode is off on the iPhone. Plug it in to turn it on.")
+                    publish(.developerModeOff(name: name), generation: generation)
+                } else if text.hasPrefix("INPUT_UNAVAILABLE") {
+                    publish(.failed(name: name, message: L(
+                        "This iPhone isn’t offering touch input. Unlock it, check Developer Mode and reconnect by USB.",
+                        "iPhone chưa cho phép điều khiển cảm ứng. Hãy mở khóa, kiểm tra Chế độ nhà phát triển và cắm lại USB.")), generation: generation)
+                } else if let reason = Self.setupFailure(text) {
+                    publish(.failed(name: name, message: reason), generation: generation)
                 } else if case .live = state {
                     Log.info("Wi-Fi: \(text); reconnecting")
-                    state = .connecting(name: name)
+                    publish(.connecting(name: name), generation: generation)
                     misses = 0
                 } else {
                     if !text.hasPrefix("NOTFOUND") { Log.error("Wi-Fi: \(text)") }
-                    if misses >= 2 { state = .notFound(name: name) }
+                    if misses >= 2 { publish(.notFound(name: name), generation: generation) }
                 }
             }
             // Quick retries at first, then every few seconds.
@@ -150,12 +186,33 @@ final class WirelessSession {
         }
     }
 
+    /// Distinguish setup failures from a missing phone. Don't surface device
+    /// identifiers or the signing server's raw diagnostic payload.
+    static func setupFailure(_ text: String) -> String? {
+        let reason = text.lowercased()
+        if reason.contains("signing server") {
+            return L("Apple couldn’t confirm the developer tools for this iPhone. Check the Mac’s internet connection and try again.",
+                     "Apple chưa xác nhận được bộ công cụ cho iPhone này. Kiểm tra kết nối Internet của máy Mac rồi thử lại.")
+        }
+        if reason.contains("developer tools") || reason.contains("developer image") {
+            return L("Couldn’t prepare control for this iPhone. Check the internet connection, unlock the phone and try again.",
+                     "Chưa chuẩn bị được điều khiển cho iPhone này. Kiểm tra mạng, mở khóa iPhone và thử lại.")
+        }
+        if reason.contains("needs ios 17") {
+            return L("Control requires iOS 17 or later.", "Điều khiển yêu cầu iOS 17 trở lên.")
+        }
+        return nil
+    }
+
     /// One connection, from finding the phone to the link dropping. Throws why it ended (or couldn't start).
     private func runOnce(udid: String, name: String, generation: Int) throws {
         let started = CACurrentMediaTime()
-        let lockdown = try WiFiFinder.connect(udid: udid)
+        lock.lock()
+        let peer = inputPeer
+        lock.unlock()
+        let lockdown = try WiFiFinder.connect(udid: udid, peer: peer)
         guard current(generation) else { lockdown.close(); return }
-        state = .connecting(name: name)
+        publish(.connecting(name: name), generation: generation)
         let found = CACurrentMediaTime()
         // The screen's size in pixels: the video is padded to multiples of 16 and doesn't say by how much.
         let screen = (try? lockdown.value(domain: "com.apple.mobile.iTunes")) as? [String: Any]
@@ -164,30 +221,46 @@ final class WirelessSession {
         }
         let device = try NativeDevice(lockdown: lockdown)
         guard current(generation) else { device.close(); return }
-        func hasDisplay() -> Bool {
-            device.has(VirtualKeyboard.displayServiceName) || device.has(CompatibleVideo.service)
+        func hasRequiredService() -> Bool {
+            if externalVideo { return device.has(IndigoHID.serviceName) }
+            return device.has(VirtualKeyboard.displayServiceName) || device.has(CompatibleVideo.service)
         }
-        if !hasDisplay() {
+        if !hasRequiredService() {
+            // Touch is already available. Loading another developer image
+            // cannot add an unsupported screen service and may interrupt input.
+            if !externalVideo && device.has(IndigoHID.serviceName) {
+                device.close()
+                throw NativeError("DISPLAY_UNAVAILABLE")
+            }
             // The developer disk image isn't loaded (the phone restarted): load it over Wi-Fi.
             Log.info("Wi-Fi: the developer disk image isn't loaded; loading it")
             do {
                 try DeveloperImage.mount(device) { [weak self] text in
                     Log.info("Wi-Fi: \(text)")
-                    DispatchQueue.main.async { self?.onStatus?(text) }
+                    DispatchQueue.main.async {
+                        guard let self, self.current(generation) else { return }
+                        self.onStatus?(text)
+                    }
                 }
                 for _ in 1...5 {
+                    guard current(generation) else { device.close(); return }
                     try device.rediscover()
-                    if hasDisplay() { break }
+                    if hasRequiredService() { break }
                     Thread.sleep(forTimeInterval: 1)
                 }
             } catch {
                 device.close()
                 throw error
             }
-            guard hasDisplay() else {
+            guard hasRequiredService() else {
                 device.close()
-                throw NativeError("DISPLAY_UNAVAILABLE")
+                throw NativeError(externalVideo ? "INPUT_UNAVAILABLE" : "DISPLAY_UNAVAILABLE")
             }
+        }
+        // Touch over AirPlay needs no second display stream. If keyboard
+        // input needs one, NativeControl starts it on the first key only.
+        if externalVideo {
+            return try receiveImages(device, name: name, generation: generation, inputOnly: true)
         }
         let tunnelUp = CACurrentMediaTime()
         let video: WiFiVideo
@@ -204,6 +277,7 @@ final class WirelessSession {
             device.close()
             throw error
         }
+        device.hasDisplayStream = true
         // Until the first picture, every frame is decoded, even with the window out of sight: frames skipped while
         // hidden would look like no picture at all, and the watchdog would drop a link that works.
         video.wantsFrame = { [weak self] in
@@ -251,8 +325,8 @@ final class WirelessSession {
 
     /// A trusted, unlocked iPhone that advertises screen capture but not live
     /// streaming. Don't start overlapping requests or queue stale frames.
-    private func receiveImages(_ device: NativeDevice, name: String, generation: Int) throws {
-        device.usingDisplayImages = true
+    private func receiveImages(_ device: NativeDevice, name: String, generation: Int, inputOnly: Bool = false) throws {
+        device.usingDisplayImages = !inputOnly || (device.osMajor ?? 27) < 27
         lock.lock()
         let keep = running && self.generation == generation
         if keep { currentDevice = device }
@@ -268,7 +342,7 @@ final class WirelessSession {
                 DispatchQueue.main.async { if self.current(generation) { self.onDeviceChange?(nil) } }
             }
         }
-        Log.info("Wi-Fi: using paired display images")
+        Log.info(inputOnly ? "Wi-Fi: using paired input alongside AirPlay" : "Wi-Fi: using paired display images")
         var images: CompatibleVideo?
         defer { images?.close() }
         var started = false
@@ -282,11 +356,16 @@ final class WirelessSession {
                 images = nil
                 if !started {
                     started = true
-                    state = .live(name: name)
+                    publish(.live(name: name), generation: generation)
                     DispatchQueue.main.async { if self.device === device { self.onDeviceChange?(device) } }
                 }
                 Thread.sleep(forTimeInterval: 0.06)
                 continue
+            }
+            if inputOnly && (!device.has(CompatibleVideo.service) || device.canStreamKeyboard) {
+                // Re-select the iPhone's normal display path after AirPlay ends.
+                publish(.connecting(name: name), generation: generation)
+                return
             }
             if started && !(wantsFrame?() ?? true) {
                 hidden = CACurrentMediaTime() - lastShown > 0.25
@@ -331,6 +410,7 @@ final class WirelessSession {
         let newSize = CGSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
         lock.lock()
         guard running, currentDevice === device else { lock.unlock(); return }
+        let generation = self.generation
         let previous = newSize != size ? latest : nil
         latest = image
         let first = !gotFrame
@@ -339,7 +419,7 @@ final class WirelessSession {
         if sizeChanged { size = newSize }
         lock.unlock()
         if externalVideo {
-            if first { state = .live(name: name) }
+            if first { publish(.live(name: name), generation: generation) }
             return
         }
         onSampleBuffer?(sample)
@@ -352,7 +432,7 @@ final class WirelessSession {
         }
         if first {
             Log.info("Wi-Fi: first picture")
-            state = .live(name: name)
+            publish(.live(name: name), generation: generation)
         }
     }
 

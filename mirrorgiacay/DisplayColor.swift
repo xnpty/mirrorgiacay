@@ -31,14 +31,27 @@ enum VideoColor {
         // correct. A neutral chroma pair is 128,128. No valid RGB colour
         // produces 0,0. Ignore row padding, which the producer needn't fill.
         let cw = (w + 1) / 2, ch = (h + 1) / 2
-        for row in 0..<5 {
-            let line = uv.advanced(by: (ch - 1) * row / 4 * stride)
-            for col in 0..<5 {
-                let x = (cw - 1) * col / 4 * 2
-                if line.loadUnaligned(fromByteOffset: x, as: UInt16.self) != 0 { return true }
+        // One populated tile cannot vouch for the rest of the image. Check a
+        // grid inside the visible pixels to catch partially cleared frames
+        // and strips, including after rotation. Never inspect row padding.
+        let rows = min(ch, 16), columns = min(cw, 12)
+        var missing = 0
+        var emptyColumns: UInt16 = (1 << columns) - 1
+        for row in 0..<rows {
+            let line = uv.advanced(by: (2 * row + 1) * ch / (2 * rows) * stride)
+            var rowValid = false
+            for col in 0..<columns {
+                let x = (2 * col + 1) * cw / (2 * columns) * 2
+                if line.loadUnaligned(fromByteOffset: x, as: UInt16.self) == 0 {
+                    missing += 1
+                } else {
+                    rowValid = true
+                    emptyColumns &= ~(1 << col)
+                }
             }
+            if !rowValid { return false }
         }
-        return false
+        return emptyColumns == 0 && missing * 12 < rows * columns
     }
 
     static func conversion(for buffer: CVPixelBuffer) -> vImage_YpCbCrToARGB? {
@@ -94,6 +107,7 @@ final class RGBDisplay {
     func render(_ sample: CMSampleBuffer) -> CMSampleBuffer? {
         guard let source = CMSampleBufferGetImageBuffer(sample) else { return nil }
         guard VideoColor.isNV12(source) else { return sample }
+        guard VideoColor.isUsable(source) else { return nil }
         let width = CVPixelBufferGetWidth(source), height = CVPixelBufferGetHeight(source)
         let matrix = CVBufferCopyAttachment(source, kCVImageBufferYCbCrMatrixKey, nil) as? String
         guard width.isMultiple(of: 2), height.isMultiple(of: 2),

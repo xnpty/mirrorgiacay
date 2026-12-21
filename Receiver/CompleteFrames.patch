@@ -1,0 +1,88 @@
+--- a/VideoPipeline.swift
++++ b/VideoPipeline.swift
+@@ -35 +35 @@
+-            AnnexBParser.nalUnits(in: accessUnit).forEach(self.decoder.decode)
++            self.decoder.decodePicture(AnnexBParser.nalUnits(in: accessUnit))
+--- a/H264Decoder.swift
++++ b/H264Decoder.swift
+@@ -21,2 +21,17 @@
+-    func decode(_ nalUnit: Data) {
+-        guard let header = nalUnit.first else { return }
++    // A single AirPlay access unit can have multiple slices. VideoToolbox
++    // expects one sample for the entire picture, with one length per slice.
++    static func picture(_ units: [Data]) -> (data: Data, key: Bool)? {
++        var bytes = Data()
++        var key = false
++        for unit in units {
++            guard let header = unit.first, header & 0x80 == 0 else { return nil }
++            let type = header & 0x1f
++            guard type == 1 || type == 5 else { continue }
++            guard unit.count > 1, unit.count <= 16 * 1024 * 1024 - bytes.count - 4 else { return nil }
++            if type == 5 { key = true }
++            var length = UInt32(unit.count).bigEndian
++            withUnsafeBytes(of: &length) { bytes.append(contentsOf: $0) }
++            bytes.append(unit)
++        }
++        return bytes.isEmpty ? nil : (bytes, key)
++    }
+@@ -24,16 +39,10 @@
+-        switch header & 0x1f {
+-        case 7:
+-            if sps != nalUnit {
+-                sps = nalUnit
+-                parameterSetsChanged = true
+-            }
+-        case 8:
+-            if pps != nalUnit {
+-                pps = nalUnit
+-                parameterSetsChanged = true
+-            }
+-        case 5:
+-            if parameterSetsChanged {
+-                invalidateSession()
+-                parameterSetsChanged = false
+-            }
++    func decodePicture(_ units: [Data]) {
++        for unit in units {
++            guard let header = unit.first else { continue }
++            if header & 0x1f == 7, sps != unit { sps = unit; parameterSetsChanged = true }
++            if header & 0x1f == 8, pps != unit { pps = unit; parameterSetsChanged = true }
++        }
++        guard let sample = Self.picture(units) else { return }
++        if parameterSetsChanged || decompressionSession == nil {
++            guard sample.key else { return }
++            invalidateSession()
+@@ -41,4 +50 @@
+-            decodeFrame(nalUnit)
+-        default:
+-            guard decompressionSession != nil else { return }
+-            decodeFrame(nalUnit)
++            parameterSetsChanged = decompressionSession == nil
+@@ -45,0 +52 @@
++        decodeFrame(sample.data)
+@@ -49,3 +55,0 @@
+-        if let session = decompressionSession {
+-            VTDecompressionSessionWaitForAsynchronousFrames(session)
+-        }
+@@ -123 +127 @@
+-        let totalLength = nalUnit.count + MemoryLayout<UInt32>.size
++        let totalLength = nalUnit.count
+@@ -138,2 +142 @@
+-        var bigEndianLength = CFSwapInt32HostToBig(UInt32(nalUnit.count))
+-        let lengthStatus = withUnsafeBytes(of: &bigEndianLength) { bytes in
++        let payloadStatus = nalUnit.withUnsafeBytes { bytes in
+@@ -144,10 +146,0 @@
+-                dataLength: bytes.count
+-            )
+-        }
+-        guard lengthStatus == kCMBlockBufferNoErr else { return }
+-
+-        let payloadStatus = nalUnit.withUnsafeBytes { bytes in
+-            CMBlockBufferReplaceDataBytes(
+-                with: bytes.baseAddress!,
+-                blockBuffer: blockBuffer,
+-                offsetIntoDestination: MemoryLayout<UInt32>.size,
+@@ -182,0 +176 @@
++            parameterSetsChanged = true
+@@ -188,0 +183 @@
++            VTDecompressionSessionWaitForAsynchronousFrames(session)

@@ -8,6 +8,35 @@ struct WiFiAddress: Equatable {
 
     var isIPv4: Bool { sockaddr.count >= 2 && sockaddr[sockaddr.startIndex + 1] == UInt8(AF_INET) }
 
+    /// Compare host bytes only. Bonjour, usbmuxd and the receiver use different
+    /// ports, padding and (for IPv4 mapped into IPv6) different families.
+    var host: Data {
+        let bytes = isIPv4 ? sockaddr.subdata(in: 4..<8) : sockaddr.subdata(in: 8..<24)
+        return Self.normalizedHost(bytes) ?? Data()
+    }
+
+    static func normalizedHost(_ bytes: Data) -> Data? {
+        guard bytes.count == 4 || bytes.count == 16 else { return nil }
+        if bytes.count == 16 && bytes.prefix(12) == Data(repeating: 0, count: 10) + Data([255, 255]) {
+            return Data(bytes.suffix(4))
+        }
+        return Data(bytes)
+    }
+
+    /// Build a socket address for the current AirPlay sender. Link-local IPv6
+    /// needs the interface supplied by Bonjour or usbmuxd, so wait for that.
+    init?(peer: Data) {
+        guard let host = Self.normalizedHost(peer) else { return nil }
+        let v4 = host.count == 4
+        if !v4 && host[0] == 0xfe && host[1] & 0xc0 == 0x80 { return nil }
+        let size = v4 ? MemoryLayout<sockaddr_in>.size : MemoryLayout<sockaddr_in6>.size
+        var address = Data(repeating: 0, count: size)
+        address[0] = UInt8(size)
+        address[1] = UInt8(v4 ? AF_INET : AF_INET6)
+        address.replaceSubrange(v4 ? 4..<8 : 8..<24, with: host)
+        self.init(sockaddr: address)
+    }
+
     /// "192.168.1.20" or "fe80::1%en0": what is remembered between launches.
     var text: String {
         var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
@@ -22,7 +51,9 @@ struct WiFiAddress: Equatable {
         guard data.count >= 2 else { return nil }
         let family = Int32(data[data.startIndex + 1])
         guard family == AF_INET || family == AF_INET6 else { return nil }
-        sockaddr = data
+        let count = family == AF_INET ? MemoryLayout<sockaddr_in>.size : MemoryLayout<sockaddr_in6>.size
+        guard data.count >= count else { return nil }
+        sockaddr = Data(data.prefix(count))
     }
 
     /// From remembered text.
@@ -99,13 +130,16 @@ enum WiFiFinder {
     private static func addressKey(_ udid: String) -> String { "wifiAddress." + RemoteControl.normalize(udid) }
 
     /// Lockdown to the phone with this UDID over Wi-Fi.
-    static func connect(udid: String, browseTime: TimeInterval = 3) throws -> Lockdown {
+    static func connect(udid: String, peer: Data? = nil, browseTime: TimeInterval = 3) throws -> Lockdown {
         let record: [String: Any]
         do { record = try USBMux.readPairRecord(udid: udid) } catch {
             throw NativeError("NOPAIR this Mac hasn't been paired with the iPhone (\(error.localizedDescription))")
         }
         var tried: [WiFiAddress] = []
         func attempt(_ address: WiFiAddress) -> Lockdown? {
+            // A matching address is only a routing hint. Lockdown must still
+            // authenticate this Mac's pairing and verify the phone's UDID.
+            guard peer == nil || address.host == peer else { return nil }
             guard !tried.contains(address) else { return nil }
             tried.append(address)
             do {
@@ -117,9 +151,20 @@ enum WiFiFinder {
                 return nil
             }
         }
+        if let peer, let address = WiFiAddress(peer: peer), let lockdown = attempt(address) {
+            return lockdown
+        }
         if let saved = UserDefaults.standard.string(forKey: addressKey(udid)), let address = WiFiAddress(text: saved),
            let lockdown = attempt(address) {
             return lockdown
+        }
+        // macOS can already have a scoped address even when Bonjour's
+        // response is delayed or another phone announces itself first.
+        let target = RemoteControl.normalize(udid)
+        for device in (try? USBMux.listDevices()) ?? [] where device.connectionType == "Network"
+            && RemoteControl.normalize(device.udid) == target {
+            if let data = device.networkAddress, let address = WiFiAddress(sockaddr: data),
+               let lockdown = attempt(address) { return lockdown }
         }
         let found = Bonjour.browse(type: serviceType, for: browseTime)
         Log.info("Wi-Fi: \(found.count) iPhone or iPad address(es) on this network")
@@ -159,11 +204,12 @@ enum Bonjour {
             browser.delegate = self
             browser.schedule(in: .current, forMode: .default)
             browser.searchForServices(ofType: type, inDomain: "local.")
-            // Done 0.4 s after the first address: the others (more addresses, other devices) come within that.
+            // Don't cut off a second phone that's still resolving.
             while Date() < deadline {
                 RunLoop.current.run(mode: .default, before: min(deadline, Date().addingTimeInterval(0.1)))
                 lock.lock(); let first = firstFound; lock.unlock()
-                if let first, Date().timeIntervalSince(first) > 0.4 { break }
+                if let first, Date().timeIntervalSince(first) > 0.7,
+                   services.allSatisfy({ !($0.addresses ?? []).isEmpty }) { break }
             }
             browser.stop()
             for service in services { service.stop() }

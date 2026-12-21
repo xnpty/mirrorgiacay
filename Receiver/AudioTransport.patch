@@ -1,0 +1,131 @@
+--- a/raop_buffer.c
++++ b/raop_buffer.c
+@@ -33,0 +34 @@
++#include <time.h>
+@@ -59,0 +61 @@
++    uint64_t gap_started_ns;
+@@ -215,12 +217,17 @@
+-    if (no_resend) {
+-        /* If we do no resends, always return the first entry */
+-    } else if (!entry->filled) {
+-        /* Check how much we have space left in the buffer */
+-        if (entry_count < RAOP_BUFFER_LENGTH) {
+-            /* Return nothing and hope resend gets on time */
+-            return NULL;
+-        }
+-        /* Risk of buffer overrun, return empty buffer */
+-    }
+-
+-    /* Update buffer and validate entry */
++    // Keep the 32-packet reordering window, but never stall an entire song
++    // for 32 packet durations. Give retransmission 28 ms of the audio reserve.
++    if (!entry->filled) {
++        if (!no_resend && entry_count < RAOP_BUFFER_LENGTH) {
++            uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++            if (!raop_buffer->gap_started_ns) raop_buffer->gap_started_ns = now;
++            if (now - raop_buffer->gap_started_ns < 28000000ULL) return NULL;
++        }
++        // Deliver the first available packet in this same drain pass.
++        while (entry_count > 0 && !entry->filled) {
++            raop_buffer->first_seqnum += 1;
++            entry_count -= 1;
++            entry = &raop_buffer->entries[raop_buffer->first_seqnum % RAOP_BUFFER_LENGTH];
++        }
++    }
++    raop_buffer->gap_started_ns = 0;
++    if (entry_count <= 0) return NULL;
+@@ -228,3 +234,0 @@
+-    if (!entry->filled) {
+-        return NULL;
+-    }
+@@ -264,0 +269 @@
++    raop_buffer->gap_started_ns = 0;
+@@ -268,0 +274 @@
++            raop_buffer->entries[i].payload_data = NULL;
+--- a/raop_rtp.c
++++ b/raop_rtp.c
+@@ -33,0 +34 @@
++#include <pthread/qos.h>
+@@ -397,0 +399,16 @@
++// The local audio adapter uses the wrapping RTP sample clock. Wall clock
++// corrections must not create false holes during playback.
++static void mgc_drain_audio(raop_rtp_t *rtp) {
++    unsigned int size = 0;
++    uint64_t sample_time = 0;
++    void *payload;
++    while ((payload = raop_buffer_dequeue(rtp->buffer, &size, &sample_time, rtp->control_rport == 0))) {
++        aac_decode_struct audio = {0};
++        audio.data_len = size;
++        audio.data = payload;
++        audio.pts = sample_time;
++        rtp->callbacks.audio_process(rtp->callbacks.cls, rtp->ntp, &audio, rtp->conn);
++        free(payload);
++    }
++}
++
+@@ -403 +420 @@
+-    unsigned int packetlen;
++    ssize_t packetlen;
+@@ -406,0 +424,3 @@
++    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
++    int capacity = 256 * 1024;
++    setsockopt(raop_rtp->dsock, SOL_SOCKET, SO_RCVBUF, &capacity, sizeof(capacity));
+@@ -434 +454 @@
+-            /* Timeout happened */
++            mgc_drain_audio(raop_rtp);
+@@ -445,0 +466 @@
++            if (packetlen < 2) continue;
+@@ -450 +471 @@
+-            if (type_c == 0x56) {
++            if (type_c == 0x56 && packetlen >= 16) {
+@@ -458,2 +479,2 @@
+-                int result = raop_buffer_enqueue(raop_rtp->buffer, packet + offset, packetlen - offset, ntp_timestamp, 1);
+-                assert(result >= 0);
++                int result = raop_buffer_enqueue(raop_rtp->buffer, packet + offset, packetlen - offset, rtp_timestamp, 1);
++                if (result > 0) mgc_drain_audio(raop_rtp);
+@@ -496,15 +517,3 @@
+-                int result = raop_buffer_enqueue(raop_rtp->buffer, packet, packetlen, ntp_timestamp, 1);
+-                assert(result >= 0);
+-
+-                // Render continuous buffer entries
+-                void *payload = NULL;
+-                unsigned int payload_size;
+-                uint64_t timestamp;
+-                while ((payload = raop_buffer_dequeue(raop_rtp->buffer, &payload_size, &timestamp, no_resend))) {
+-                    aac_decode_struct aac_data;
+-                    aac_data.data_len = payload_size;
+-                    aac_data.data = payload;
+-                    aac_data.pts = timestamp;
+-                    raop_rtp->callbacks.audio_process(raop_rtp->callbacks.cls, raop_rtp->ntp, &aac_data, raop_rtp->conn);
+-                    free(payload);
+-                }
++                int result = raop_buffer_enqueue(raop_rtp->buffer, packet, packetlen, rtp_timestamp, 1);
++                if (result < 0) continue;
++                mgc_drain_audio(raop_rtp);
+--- a/raop_rtp_mirror.c
++++ b/raop_rtp_mirror.c
+@@ -16,0 +17 @@
++#include <pthread/qos.h>
+@@ -177,0 +179 @@
++    pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+--- a/AirPlayReceiverBridge.h
++++ b/AirPlayReceiverBridge.h
+@@ -36,0 +37 @@
++                        sampleTime:(uint32_t)sampleTime
+@@ -38 +39 @@
+-    NS_SWIFT_NAME(receiverDidReceiveAudioData(_:sessionID:));
++    NS_SWIFT_NAME(receiverDidReceiveAudioData(_:sampleTime:sessionID:));
+--- a/AirPlayReceiverBridge.mm
++++ b/AirPlayReceiverBridge.mm
+@@ -447,2 +447,2 @@
+-        if ([bridge.delegate respondsToSelector:@selector(receiverDidReceiveAudioData:forSession:)]) {
+-            [bridge.delegate receiverDidReceiveAudioData:copy forSession:sessionID];
++        if ([bridge.delegate respondsToSelector:@selector(receiverDidReceiveAudioData:sampleTime:forSession:)]) {
++            [bridge.delegate receiverDidReceiveAudioData:copy sampleTime:(uint32_t)data->pts forSession:sessionID];
+--- a/AirPlayReceiverService.swift
++++ b/AirPlayReceiverService.swift
+@@ -172,2 +172,2 @@
+-    func receiverDidReceiveAudioData(_ data: Data, sessionID: UInt64) {
+-        currentAudioSink()?.enqueue(sessionID: sessionID, packet: data)
++    func receiverDidReceiveAudioData(_ data: Data, sampleTime: UInt32, sessionID: UInt64) {
++        currentAudioSink()?.enqueue(sessionID: sessionID, packet: data, sampleTime: sampleTime)

@@ -149,9 +149,10 @@ final class VideoDetail {
 
     private static func sharpen(_ source: vImage_Buffer, _ output: vImage_Buffer, strong: Bool, fullRange: Bool) {
         let width = Int(source.width), height = Int(source.height)
-        let limit = SIMD16<Int16>(repeating: strong ? 18 : 10)
+        let limit = SIMD16<Int16>(repeating: strong ? 20 : 12)
         let lower = SIMD16<Int16>(repeating: fullRange ? 0 : 16)
         let upper = SIMD16<Int16>(repeating: fullRange ? 255 : 235)
+        let floor = SIMD16<Int16>(repeating: 4)
         @inline(__always) func clamp(_ v: SIMD16<Int16>, _ lo: SIMD16<Int16>, _ hi: SIMD16<Int16>) -> SIMD16<Int16> {
             v.replacing(with: lo, where: v .< lo).replacing(with: hi, where: v .> hi)
         }
@@ -174,7 +175,12 @@ final class VideoDetail {
                 let value = pixels(x)
                 let surround = pixels(x - 1) &+ pixels(x + 1) &+ pixels(x - source.rowBytes) &+ pixels(x + source.rowBytes)
                 let edge = (value &<< 2) &- surround
-                let correction = strong ? ((edge &* 3 &+ 8) &>> 4) : ((edge &+ 4) &>> 3)
+                // Give thin strokes a little more contrast after resizing.
+                // Avoid magnifying near-flat codec noise in soft gradients.
+                // A soft threshold keeps the whole calculation vectorized,
+                // including on Intel Macs without wider SIMD instructions.
+                let detail = edge &- clamp(edge, .zero &- floor, floor)
+                let correction = strong ? ((detail &+ 2) &>> 2) : ((detail &* 3 &+ 8) &>> 4)
                 let bounded = clamp(correction, .zero &- limit, limit)
                 let result = SIMD16<UInt8>(truncatingIfNeeded: clamp(value &+ bounded, lower, upper))
                 dest.storeBytes(of: result, toByteOffset: x, as: SIMD16<UInt8>.self)

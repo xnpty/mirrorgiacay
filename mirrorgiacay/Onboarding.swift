@@ -160,7 +160,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 440),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "Welcome to mirrorgiacay"
+        window.title = "Welcome to MirrorGiaCay"
         window.isReleasedWhenClosed = false
         super.init(window: window)
         window.delegate = self
@@ -207,7 +207,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// The first-run hero: a branded indigo-to-teal card with the app icon and title, then three colour-chipped rows —
-    /// honest about what mirrorgiacay does (no Continuity or notifications; it works without a T2 chip).
+    /// honest about what MirrorGiaCay does (no Continuity or notifications; it works without a T2 chip).
     private func heroPage() -> NSView {
         let card = GradientView(colors: [NSColor(srgbRed: 0.35, green: 0.40, blue: 0.95, alpha: 1),
                                          NSColor(srgbRed: 0.11, green: 0.70, blue: 0.80, alpha: 1)], corner: 18)
@@ -220,7 +220,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         icon.widthAnchor.constraint(equalToConstant: 72).isActive = true
         icon.heightAnchor.constraint(equalToConstant: 72).isActive = true
 
-        let heading = NSTextField(labelWithString: "Welcome to mirrorgiacay")
+        let heading = NSTextField(labelWithString: "Welcome to MirrorGiaCay")
         heading.font = .systemFont(ofSize: 24, weight: .bold)
         heading.textColor = .white
         heading.alignment = .center
@@ -312,7 +312,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let ask = NSTextField(labelWithString: "How do you want to connect?")
         ask.font = .boldSystemFont(ofSize: 13)
         return column([
-            title("Welcome to mirrorgiacay"),
+            title("Welcome to MirrorGiaCay"),
             body("See and control your iPhone from this Mac. Click to tap, drag or swipe with two fingers to scroll, "
                  + "and type to type."),
             ask,
@@ -348,7 +348,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
             ])
             return column([
                 title("Connect with the cable"),
-                body("mirrorgiacay shows the iPhone as soon as it's plugged in."),
+                body("MirrorGiaCay shows the iPhone as soon as it's plugged in."),
                 steps,
                 status,
             ], gaps: [8, 18, 18])
@@ -356,7 +356,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let steps = stack([
             step(1, "Plug your iPhone into this Mac with a USB cable, just this once."),
             step(2, "Unlock the iPhone. If it asks whether to trust this computer, tap Trust."),
-            step(3, "In the mirrorgiacay window, click Turn On Wi-Fi if it asks. Then unplug the cable."),
+            step(3, "In the MirrorGiaCay window, click Turn On Wi-Fi if it asks. Then unplug the cable."),
         ])
         return column([
             title("Set up Wi-Fi"),
@@ -377,7 +377,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     private func enginePage() -> NSView {
         let native = OptionTile(symbol: "bolt.fill", tint: .systemIndigo, title: "Native (recommended)",
-                                detail: "Built into mirrorgiacay. Ready in under half a second, with nothing to install.",
+                                detail: "Built into MirrorGiaCay. Ready in under half a second, with nothing to install.",
                                 width: textWidth)
         native.isSelected = engine == .native
         native.onClick = { [weak self] in self?.pickEngine(.native) }
@@ -390,12 +390,12 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
         return column([
             title("Choose how to control the iPhone"),
-            body("mirrorgiacay can send your clicks and typing to the iPhone in two ways. You can change this later in "
+            body("MirrorGiaCay can send your clicks and typing to the iPhone in two ways. You can change this later in "
                  + "Device > Control Engine."),
             native,
             python,
             body("Either way, Developer Mode needs to be on in the iPhone's Settings, under Privacy & Security. If it "
-                 + "isn't, mirrorgiacay shows you how.", secondary: true),
+                 + "isn't, MirrorGiaCay shows you how.", secondary: true),
         ], gaps: [8, 16, 10, 20])
     }
 

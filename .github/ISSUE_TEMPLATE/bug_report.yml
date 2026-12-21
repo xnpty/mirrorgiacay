@@ -1,5 +1,5 @@
 name: Báo lỗi
-description: Mô tả lỗi gặp phải khi sử dụng mirrorgiacay.
+description: Mô tả lỗi gặp phải khi sử dụng MirrorGiaCay.
 title: "[Lỗi] "
 body:
   - type: markdown
@@ -10,7 +10,7 @@ body:
     id: version
     attributes:
       label: Phiên bản
-      placeholder: mirrorgiacay 1.0.0, macOS 26, Intel, iOS 26
+      placeholder: MirrorGiaCay 2.3.4, macOS 26, Intel, iOS 26
     validations:
       required: true
   - type: dropdown

@@ -39,7 +39,6 @@ final class MirrorView: NSView {
         }
     }
     weak var remote: RemoteControl?
-    var onComposeText: ((String) -> Void)?
     /// Size of the iPhone stream in pixels; used to find the letterboxed video rectangle. The default is a modern
     /// 19.5:9 iPhone (390×844 pt @3×) so the window waits as a tall, round-cornered phone,
     /// before a device sizes it.
@@ -401,6 +400,11 @@ final class MirrorView: NSView {
 
     private var canInteract: Bool { isLive && !isTurning && !isFrozen }
 
+    private func noteInput() {
+        direct.noteInput()
+        airPlayDisplay.noteInput()
+    }
+
     /// End any physical contacts before changing geometry, transport, or keyboard focus.
     func cancelInteractions() {
         wheelTimer?.invalidate()
@@ -431,7 +435,7 @@ final class MirrorView: NSView {
         window?.makeFirstResponder(self)
         let p = convert(event.locationInWindow, from: nil)
         guard canInteract, pinchCenter == nil, rotateCenter == nil, let n = normalized(p) else { return }
-        direct.noteInput()
+        noteInput()
         wheelTimer?.invalidate()
         liftScrollFinger()
         scrollPath = []
@@ -445,6 +449,7 @@ final class MirrorView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard let start = path.first else { return }
+        noteInput()
         let p = convert(event.locationInWindow, from: nil)
         guard let n = normalized(p, clamp: true) else { return }
         maxDistance = max(maxDistance, hypot(p.x - downPointInView.x, p.y - downPointInView.y))
@@ -460,6 +465,7 @@ final class MirrorView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard let start = path.first else { return }
+        noteInput()
         defer { path = []; homePending = false }
         let p = convert(event.locationInWindow, from: nil)
         if homePending {
@@ -486,7 +492,7 @@ final class MirrorView: NSView {
         let p = convert(event.locationInWindow, from: nil)
         guard canInteract, path.isEmpty, pinchCenter == nil, rotateCenter == nil, !scrollFingerDown,
               let n = normalized(p) else { return }
-        direct.noteInput()
+        noteInput()
         remote?.longPress(atNormalized: n, seconds: 0.8)
     }
 
@@ -506,7 +512,7 @@ final class MirrorView: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         guard canInteract, remote != nil, path.isEmpty else { return }
-        direct.noteInput()
+        noteInput()
         if pinchCenter != nil || rotateCenter != nil { return }   // two fingers spreading is a pinch, two turning a rotate — not a scroll
         // Follow the fingers, whatever the Mac's "natural scrolling" setting (off = macOS reports it inverted).
         let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
@@ -524,25 +530,46 @@ final class MirrorView: NSView {
         guard videoRect.width > 0, normalized(p) != nil || !scrollPath.isEmpty else { return }
 
         if event.hasPreciseScrollingDeltas, !event.phase.isEmpty {
+            if wheelTimer != nil { endScrollGesture() }
             // Fingers on the trackpad.
             if event.phase.contains(.began) || event.phase.contains(.mayBegin) || scrollPath.isEmpty {
                 liftScrollFinger()   // a gesture that lost focus mid-swipe mustn't leave a finger down
                 beginScroll(at: p, timestamp: event.timestamp)
             }
-            addScroll(dx: deltaX * sign, dy: deltaY * sign, timestamp: event.timestamp)
-            putScrollFingerDownIfMoved()
-            moveScrollFingerLive()
+            if deltaX != 0 || deltaY != 0 {
+                addScroll(dx: deltaX * sign, dy: deltaY * sign, timestamp: event.timestamp)
+                putScrollFingerDownIfMoved()
+                moveScrollFingerLive()
+            }
             if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
                 // Lift at once, keeping the release speed, so the iPhone flings and snaps the way it does for a finger.
                 endScrollGesture()
             }
         } else {
-            // Classic mouse wheel: each notch moves the finger ~40 points; send once the wheel stops.
-            if scrollPath.isEmpty { beginScroll(at: p, timestamp: event.timestamp) }
+            // A wheel has no explicit end event. Send motion immediately.
+            // Only lifting the finger needs a short inactivity deadline.
+            guard deltaX != 0 || deltaY != 0 else { return }
             let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 40
-            addScroll(dx: deltaX * scale, dy: deltaY * scale, timestamp: event.timestamp)
+            let dx = deltaX * scale, dy = deltaY * scale
+            if scrollPath.isEmpty { beginScroll(at: p, timestamp: event.timestamp) }
+            let before = scrollPath.last
+            addScroll(dx: dx, dy: dy, timestamp: event.timestamp)
+            if let before, let after = scrollPath.last, before.x == after.x && before.y == after.y,
+               hypot(dx, dy) >= Self.swipeStartPoints {
+                // A long wheel turn reached a screen edge. Start a new swipe
+                // inside the same column or row, without dragging the old one back.
+                endScrollGesture()
+                var origin = p
+                if abs(dy) >= abs(dx) { origin.y = videoRect.midY } else { origin.x = videoRect.midX }
+                beginScroll(at: origin, timestamp: event.timestamp)
+                addScroll(dx: dx, dy: dy, timestamp: event.timestamp)
+            }
+            putScrollFingerDownIfMoved()
+            moveScrollFingerLive()
             wheelTimer?.invalidate()
-            wheelTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: false) { [weak self] _ in self?.endScroll() }
+            let timer = Timer(timeInterval: 0.065, repeats: false) { [weak self] _ in self?.endScrollGesture() }
+            wheelTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
         }
     }
 
@@ -561,9 +588,15 @@ final class MirrorView: NSView {
     }
 
     private func endScrollGesture() {
+        wheelTimer?.invalidate()
+        wheelTimer = nil
         // remote control service can't stream a finger, so it gets the whole swipe once it's over.
         if remote?.usesWDA == true, scrollPath.count >= 2, hypot(scrollOffset.x, scrollOffset.y) > 3 {
-            remote?.mouseGestureEnded(.drag(path: RemoteControl.simplify(scrollPath)))
+            var timed = scrollPath
+            if let last = timed.last, last.t > 0, last.t < 0.065 {
+                timed = timed.map { TouchSample(x: $0.x, y: $0.y, t: $0.t * 0.065 / last.t) }
+            }
+            remote?.mouseGestureEnded(.drag(path: RemoteControl.simplify(timed)))
         }
         liftScrollFinger()
         scrollPath = []
@@ -589,7 +622,7 @@ final class MirrorView: NSView {
             super.magnify(with: event)
             return
         }
-        direct.noteInput()
+        noteInput()
         let p = convert(event.locationInWindow, from: nil)
         if event.phase.contains(.began) || (pinchCenter == nil && event.phase.contains(.changed)) {
             guard normalized(p) != nil, rotateCenter == nil else { return }   // a rotate owns the two fingers
@@ -624,7 +657,7 @@ final class MirrorView: NSView {
     override func smartMagnify(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         guard canInteract, path.isEmpty, let remote, let n = normalized(p) else { super.smartMagnify(with: event); return }
-        direct.noteInput()
+        noteInput()
         remote.doubleTap(atNormalized: n)
     }
 
@@ -635,7 +668,7 @@ final class MirrorView: NSView {
     /// on the native engine (`canPinch`) and is mutually exclusive with a pinch and a scroll.
     override func rotate(with event: NSEvent) {
         guard canInteract, path.isEmpty, let remote, remote.canPinch else { super.rotate(with: event); return }
-        direct.noteInput()
+        noteInput()
         let p = convert(event.locationInWindow, from: nil)
         if event.phase.contains(.began) || (rotateCenter == nil && event.phase.contains(.changed)) {
             guard normalized(p) != nil, pinchCenter == nil else { return }   // a pinch owns the two fingers
@@ -672,6 +705,8 @@ final class MirrorView: NSView {
 
     /// Ends a live trackpad swipe on the iPhone where the finger is now.
     private func liftScrollFinger() {
+        wheelTimer?.invalidate()
+        wheelTimer = nil
         guard scrollFingerDown else { return }
         scrollFingerDown = false
         if let last = scrollPath.last { remote?.liveTouch(.up, atNormalized: CGPoint(x: last.x, y: last.y)) }
@@ -694,19 +729,6 @@ final class MirrorView: NSView {
         scrollPath.append(TouchSample(x: n.x, y: n.y, t: t))
     }
 
-    private func endScroll() {
-        wheelTimer?.invalidate(); wheelTimer = nil
-        defer { scrollPath = [] }
-        guard scrollPath.count >= 2, hypot(scrollOffset.x, scrollOffset.y) > 4 else { return }
-        var path = scrollPath
-        // Wheel bursts can be near-instant; give the swipe a natural minimum duration.
-        if let last = path.last, last.t < 0.12 {
-            path = path.map { TouchSample(x: $0.x, y: $0.y, t: last.t > 0 ? $0.t / last.t * 0.12 : 0.12) }
-            path[0].t = 0
-        }
-        remote?.drag(normalizedPath: path)
-    }
-
     // MARK: Keyboard = iPhone keyboard (tap a text field first)
 
     override func keyDown(with event: NSEvent) {
@@ -714,13 +736,7 @@ final class MirrorView: NSView {
         if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control) {
             super.keyDown(with: event); return
         }
-        if remote.needsKeyboardComposer {
-            let characters = event.characters ?? ""
-            if characters.unicodeScalars.contains(where: { (0xF700...0xF8FF).contains($0.value) }) { return }
-            let printable = characters.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) }
-            onComposeText?(printable ? characters : "")
-            return
-        }
+        noteInput()
         switch event.keyCode {
         case 51: remote.key(.backspace)
         case 117: remote.key(.forwardDelete)
@@ -750,6 +766,7 @@ final class MirrorView: NSView {
     /// Read the Mac clipboard only when Paste is explicitly requested.
     @objc func paste(_ sender: Any?) {
         guard canInteract, let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        noteInput()
         remote?.paste(text)
     }
 
@@ -766,7 +783,7 @@ extension MirrorView: NSTextInputClient {
     func insertText(_ string: Any, replacementRange: NSRange) {
         let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
         guard canInteract, let remote, !text.isEmpty else { return }
-        if remote.needsKeyboardComposer { onComposeText?(text); return }
+        noteInput()
         remote.key(.text(text))
     }
     func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {}

@@ -276,14 +276,19 @@ final class GlassButton: NSButton {
         }
     }
 
-    convenience init(_ label: String, target: AnyObject?, action: Selector?) {
+    convenience init(_ label: String, target: AnyObject?, action: Selector?, systemGlass: Bool = true) {
         self.init(frame: .zero)
         self.target = target
         self.action = action
         controlSize = .large
         font = .systemFont(ofSize: 14, weight: .semibold)
         self.label = label
-        useGlassIfAvailable()
+        if systemGlass { useGlassIfAvailable() }
+        else {
+            isBordered = false
+            wantsLayer = true
+            setButtonType(.momentaryChange)
+        }
         setProminent(true)
     }
 
@@ -345,18 +350,21 @@ final class GlassButton: NSButton {
         let bg = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0.94 : (dark ? 0.17 : 0.50)
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
                                 xRadius: bounds.height / 2, yRadius: bounds.height / 2)
-        let tint = prominent ? NSColor(srgbRed: 0, green: 0.39, blue: 0.91, alpha: 0.97)
-                             : NSColor.white.withAlphaComponent(bg)
+        let tint = !isEnabled ? NSColor.secondaryLabelColor.withAlphaComponent(0.13)
+                   : prominent ? NSColor(srgbRed: 0, green: 0.39, blue: 0.91, alpha: 0.97)
+                   : !dark && bg < 0.9 ? NSColor(white: 0.18, alpha: 0.09)
+                                      : NSColor.white.withAlphaComponent(bg)
         tint.setFill()
         path.fill()
-        if hovered {
+        if hovered && isEnabled {
             NSColor(white: 1, alpha: 0.13).setFill()
             path.fill()
         }
-        NSColor.white.withAlphaComponent(prominent ? 0.19 : 0.56).setStroke()
+        NSColor.white.withAlphaComponent(prominent ? 0.19 : 0.30).setStroke()
         path.lineWidth = 0.8
         path.stroke()
-        let ink = prominent || (dark && bg < 0.9) ? NSColor.white : NSColor.black.withAlphaComponent(0.88)
+        let ink = !isEnabled ? NSColor.secondaryLabelColor
+                  : prominent || (dark && bg < 0.9) ? NSColor.white : NSColor.black.withAlphaComponent(0.88)
         let text = NSAttributedString(string: title, attributes: [.font: font ?? NSFont.systemFont(ofSize: 14),
                                                                    .foregroundColor: ink])
         let size = text.size()

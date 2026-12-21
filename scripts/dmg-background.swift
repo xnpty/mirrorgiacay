@@ -40,8 +40,8 @@ func render(_ scale: Int) throws {
                                 y: (CGFloat(height) - top - dim.height).rounded()), withAttributes: attrs)
     }
     text("Copyright © 2026 xnpty", top: 19, size: 12, weight: .medium, tint: 0x535b83)
-    text("mirrorgiacay", top: 42, size: 32, weight: .bold, tint: 0x152047)
-    text("Drag mirrorgiacay to Applications to install.", top: 91,
+    text("MirrorGiaCay", top: 42, size: 32, weight: .bold, tint: 0x152047)
+    text("Drag MirrorGiaCay to Applications to install.", top: 91,
          size: 15, weight: .regular, tint: 0x303b60)
 
     // Coordinates in the disk layout are measured down from the top edge.

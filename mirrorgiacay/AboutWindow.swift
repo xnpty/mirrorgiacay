@@ -43,7 +43,7 @@ final class AboutWindow: NSWindowController {
         icon.image = NSApp.applicationIconImage
         icon.setAccessibilityElement(false)
         root.addSubview(icon)
-        label(NSTextField(labelWithString: "mirrorgiacay"), y: 205, height: 34, size: 25, weight: .bold)
+        label(NSTextField(labelWithString: "MirrorGiaCay"), y: 205, height: 34, size: 25, weight: .bold)
         label(version, y: 184, height: 19, size: 13, weight: .regular, textColor: .secondaryLabelColor)
         label(summary, y: 118, height: 49, size: 14, weight: .regular)
 
@@ -74,7 +74,7 @@ final class AboutWindow: NSWindowController {
     private func refresh() {
         let number = UpdateChecker.currentVersion
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-        window?.title = vietnamese ? "Giới thiệu mirrorgiacay" : "About mirrorgiacay"
+        window?.title = vietnamese ? "Giới thiệu MirrorGiaCay" : "About MirrorGiaCay"
         version.stringValue = (vietnamese ? "Phiên bản " : "Version ") + number + (build.map { " (\($0))" } ?? "")
         summary.stringValue = vietnamese
             ? "Phản chiếu và điều khiển iPhone trên máy Mac\nqua Wi-Fi hoặc USB."

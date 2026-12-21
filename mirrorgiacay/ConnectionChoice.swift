@@ -1,6 +1,6 @@
 import AppKit
 
-/// How mirrorgiacay reaches the iPhone. Picked on the welcome screen, and again each time mirrorgiacay opens (the last
+/// How MirrorGiaCay reaches the iPhone. Picked on the welcome screen, and again each time MirrorGiaCay opens (the last
 /// answer is the suggestion).
 /// - cable: the USB cable only.
 /// - wifi: Wi-Fi only, even with the cable plugged in (it may just be charging). The cable is needed once, so this
@@ -38,7 +38,7 @@ final class ChoiceTile: NSView {
     private var hovering = false { didSet { updateLook() } }
     private var pressed = false { didSet { updateLook() } }
 
-    /// `dark`: drawn for mirrorgiacay's dark window; otherwise in the system's own light or dark look.
+    /// `dark`: drawn for MirrorGiaCay's dark window; otherwise in the system's own light or dark look.
     init(_ connection: Connection, dark: Bool, width: CGFloat) {
         self.connection = connection
         self.dark = dark
@@ -167,7 +167,7 @@ final class ConnectionChooser: NSView {
     private let cancel = NSButton()
     private let column = NSStackView()
     private let icon = NSImageView()
-    private let heading = NSTextField(labelWithString: "mirrorgiacay")
+    private let heading = NSTextField(labelWithString: "MirrorGiaCay")
     private let detail = NSTextField(wrappingLabelWithString: "")
     private var compact = false
 
@@ -216,8 +216,8 @@ final class ConnectionChooser: NSView {
         heading.alignment = .center
         heading.setContentCompressionResistancePriority(.init(480), for: .horizontal)
         if UserDefaults.standard.string(forKey: "wifiPhoneUDID") == nil {
-            detail.stringValue = L("Use a USB cable the first time.\nUnlock your iPhone and tap Trust.",
-                                   "Lần đầu, hãy dùng cáp USB.\nMở khóa iPhone và chọn Tin cậy.")
+            detail.stringValue = L("Unlock your iPhone and join the same\nWi-Fi network, or connect with USB.",
+                                   "Mở khóa iPhone và dùng chung mạng\nWi-Fi hoặc kết nối qua USB.")
         } else {
             detail.stringValue = L("Unlock your iPhone and keep it near this Mac.", "Mở khóa iPhone và để gần máy Mac này.")
         }

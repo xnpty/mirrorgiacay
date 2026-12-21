@@ -10,13 +10,14 @@ public final class AirPlayInput {
         case audio
         case playing
         case pairing(String)
-        case connected(String)
+        case connected(model: String, peer: Data)
         case disconnected
         case failed(String)
         case playbackError(String)
     }
 
     public var onState: ((State) -> Void)?
+    public var onAudioHealth: ((String) -> Void)?
     public var onFrame: ((CVPixelBuffer) -> Void)?
     public let advertisedName: String
     private let service = AirPlayReceiverService()
@@ -33,13 +34,14 @@ public final class AirPlayInput {
     private var discovery: LANDiscovery?
 
     public init(tag: String) throws {
-        configuration = try ReceiverConfiguration(baseName: "mirrorgiacay", installationTag: tag)
+        configuration = try ReceiverConfiguration(baseName: "MirrorGiaCay", installationTag: tag)
         advertisedName = configuration.advertisedName
         service.setVideoSink { [weak routes] session, bytes in
             routes?.route(sessionID: session, accessUnit: bytes)
         }
         service.setAudioSink(audio)
         audio.onPlaying = { [weak self] in self?.onState?(.playing) }
+        audio.onHealth = { [weak self] in self?.onAudioHealth?($0) }
         audio.onError = { [weak self] reason in
             DispatchQueue.main.async { self?.onState?(.playbackError(reason)) }
         }
@@ -64,7 +66,7 @@ public final class AirPlayInput {
             case .audio: self.onState?(.audio)
             case .pairing(let pin):
                 if self.source == nil { self.onState?(.pairing(pin)) }
-            case .connected(let id, let device):
+            case .connected(let id, let device, let peer):
                 if let source = self.source {
                     if source != id {
                         self.audio.endSession(sessionID: id)
@@ -87,7 +89,7 @@ public final class AirPlayInput {
                 }
                 self.pipeline = pipeline
                 self.routes.attach(sessionID: id, sink: pipeline)
-                self.onState?(.connected(device.name))
+                self.onState?(.connected(model: device.model, peer: peer))
             case .disconnected(let id):
                 self.audio.endSession(sessionID: id)
                 self.routes.detach(sessionID: id)

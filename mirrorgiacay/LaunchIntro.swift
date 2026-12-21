@@ -18,7 +18,7 @@ final class LaunchIntroController: NSWindowController {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
                               styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        window.title = "mirrorgiacay"
+        window.title = "MirrorGiaCay"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
@@ -55,8 +55,8 @@ final class LaunchIntroController: NSWindowController {
              L("Move to the top of the window to see Home and App Switcher, or press ⌘1 and ⌘2.",
                "Rê chuột lên mép trên để hiện Màn hình chính và Đa nhiệm, hoặc nhấn ⌘1 và ⌘2.")),
             ("hand.tap", L("Use your Mac keyboard", "Dùng bàn phím máy Mac"),
-             L("Click a text field to start typing. Use ⌘T to compose a message on your Mac and send it to iPhone.",
-               "Bấm vào ô nhập để gõ. Nhấn ⌘T để soạn văn bản trên máy Mac rồi chuyển đến iPhone."))
+             L("Click a text field to type on supported devices. Use ⌘V to transfer text from your Mac.",
+               "Bấm vào ô nhập để gõ trên máy có hỗ trợ. Dùng ⌘V để chuyển văn bản từ máy Mac."))
         ]
         for (index, row) in rows.enumerated() {
             let top = CGFloat(72 + 64 * index)
@@ -69,7 +69,7 @@ final class LaunchIntroController: NSWindowController {
             text(row.1, frame: rect(-122, top, 310, 17), size: 12, bold: true)
             text(row.2, frame: rect(-122, top + 18, 316, 34), size: 11.5, detail: true)
         }
-        learn.title = L("Learn more about mirrorgiacay…", "Tìm hiểu về mirrorgiacay…")
+        learn.title = L("Learn more about MirrorGiaCay…", "Tìm hiểu về MirrorGiaCay…")
         learn.attributedTitle = NSAttributedString(string: learn.title, attributes: [
             .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.systemBlue,
             .underlineStyle: NSUnderlineStyle.single.rawValue])

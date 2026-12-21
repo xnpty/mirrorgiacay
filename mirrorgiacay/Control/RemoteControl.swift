@@ -62,7 +62,11 @@ final class RemoteControl {
     static let wdaPort: UInt16 = 8100
     var onStateChange: ((State) -> Void)?
     var onToast: ((String) -> Void)?
+    /// The window knows whether a separate picture arrived before pairing.
+    var onInputUnavailable: (() -> Bool)?
     var onTextCopied: (() -> Void)?
+    var onKeyboardUnavailable: (() -> Void)?
+    private var keyboardHintSession: UUID?
     /// A gesture the active control path genuinely can't perform (as opposed to a transient not-ready state): the
     /// window surfaces a first-class NSAlert, the way the system shows its "Touch Gestures Unavailable" alert,
     /// rather than only a passing toast.
@@ -153,6 +157,7 @@ final class RemoteControl {
     #if MIRRORGIACAY_UI_TESTS
     /// Use an in-memory recipient. No USB discovery, network traffic or device input.
     func connectForTesting(_ backend: ControlBackend) {
+        enabled = true
         helper = backend
         backend.onReply = { [weak self] kind, ms, reply in
             self?.helperReplied(kind: kind, ms: ms, reply: reply)
@@ -181,6 +186,9 @@ final class RemoteControl {
     /// The picture's Wi-Fi device appeared or went away: check at once instead of at the next poll.
     func wirelessDeviceChanged() {
         guard enabled else { return }
+        // The first poll is already scheduled by setEnabled. The .live state
+        // and the device may arrive in either order on the main queue.
+        if state == .connecting, !helperStarting, helper == nil, watchTask != nil { return }
         if let helper {
             guard let onWiFi = (helper as? NativeControl)?.wirelessDevice else { return }   // the cable's stays
             if onWiFi === wirelessDevice?() { return }   // already on this connection
@@ -197,8 +205,12 @@ final class RemoteControl {
     }
 
     func setEnabled(_ on: Bool, phoneUDID: String?) {
+        let changed = preferredUDID.map(Self.normalize) != phoneUDID.map(Self.normalize)
         preferredUDID = phoneUDID
-        guard on != enabled else { return }
+        if on == enabled {
+            if on && changed { retryNow() }
+            return
+        }
         enabled = on
         if on { start() } else { stop() }
     }
@@ -218,6 +230,7 @@ final class RemoteControl {
 
     private func start() {
         failures = 0
+        state = .connecting
         if usesWDA { startWDACommandLoop() }
         watchTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -249,10 +262,12 @@ final class RemoteControl {
 
     /// Finds the phone on USB, then makes sure the chosen control path is up.
     private func checkConnection() async {
-        let devices = await Task.detached { (try? USBMux.listDevices()) ?? [] }.value
-        let usb = wirelessOnly ? [] : devices.filter { $0.connectionType == "USB" }
-        let wanted = preferredUDID.map { Self.normalize($0) }
-        let device = usb.first(where: { wanted != nil && Self.normalize($0.udid) == wanted }) ?? usb.first
+        let startedIn = generation
+        let wanted = preferredUDID
+        let device: USBMux.Device? = wirelessOnly ? nil : await Task.detached {
+            USBMux.usbDevice(in: (try? USBMux.listDevices()) ?? [], matching: wanted)
+        }.value
+        guard startedIn == generation, enabled, !Task.isCancelled else { return }
         guard let device else {
             if let wireless = wirelessDevice?(), !wireless.tunnel.isClosed, !usesWDA {
                 await checkHelper(udid: wireless.lockdown.udid, wireless: wireless)
@@ -291,10 +306,16 @@ final class RemoteControl {
             ?? (Engine.current == .native ? [NativeControl()] : [TouchHelper()])
         while !candidates.isEmpty {
             let helper = candidates.removeFirst()
-            helper.onReply = { [weak self] kind, ms, reply in self?.helperReplied(kind: kind, ms: ms, reply: reply) }
-            (helper as? NativeControl)?.onStatus = { [weak self] text in self?.onToast?(text) }
-            helper.onExit = { [weak self] reason in
-                guard let self, self.helper === helper else { return }
+            helper.onReply = { [weak self, weak helper] kind, ms, reply in
+                guard let self, let helper, self.helper === helper else { return }
+                self.helperReplied(kind: kind, ms: ms, reply: reply)
+            }
+            (helper as? NativeControl)?.onStatus = { [weak self] text in
+                guard let self, self.generation == startedIn else { return }
+                self.onToast?(text)
+            }
+            helper.onExit = { [weak self, weak helper] reason in
+                guard let self, let helper, self.helper === helper else { return }
                 self.helper = nil
                 self.touchIsDown = false
                 self.pinchIsDown = false
@@ -304,6 +325,12 @@ final class RemoteControl {
             do {
                 try await helper.start(udid: udid)
                 guard generation == startedIn else { helper.stop(); return }   // stopped or switched meanwhile
+                if let wireless, wireless !== wirelessDevice?() || wireless.tunnel.isClosed {
+                    helper.stop()
+                    helperStarting = false
+                    state = .noPhone
+                    return
+                }
                 guard enabled else { helper.stop(); helperStarting = false; return }
                 self.helper = helper
                 orientation = (helper as? NativeControl)?.currentOrientation
@@ -358,7 +385,7 @@ final class RemoteControl {
         }
         if kind == "copy", reply["ok"] as? Bool == true { onTextCopied?() }
         if let skipped = reply["skipped"] as? String, !skipped.isEmpty {
-            onToast?("Some characters need the iPhone clipboard. Use ⌘T to send text.")
+            onToast?("Some characters need the iPhone clipboard. Use ⌘V to paste text.")
         }
         stats.record(kind, ms: ms)
     }
@@ -464,11 +491,31 @@ final class RemoteControl {
         helperSend(command, kind: "swipe")
     }
 
-    var needsKeyboardComposer: Bool {
+    private var usesClipboardForTyping: Bool {
         !usesWDA && state.isReady && helper?.supportsDirectTyping == false
     }
 
+    /// Only offer the manual editor for a known older device. A temporarily
+    /// unavailable keyboard on a newer phone must never open a window.
+    var offersTextEditor: Bool {
+        guard usesClipboardForTyping, let major = helper?.deviceOSMajor else { return false }
+        return (1..<27).contains(major)
+    }
+
     func key(_ key: Key) {
+        if usesClipboardForTyping {
+            // No per-key clipboard writes or automatic editor. Give a single
+            // hint for printable input and leave the phone window focused.
+            switch key {
+            case .text, .keyStroke:
+                if keyboardHintSession != textSession {
+                    keyboardHintSession = textSession
+                    onKeyboardUnavailable?()
+                }
+            default: break
+            }
+            return
+        }
         if usesWDA {
             switch key {
             case .text(let s): type(s)
@@ -501,7 +548,7 @@ final class RemoteControl {
     func paste(_ text: String) {
         guard !text.isEmpty else { return }
         if usesWDA { type(text); return }
-        if needsKeyboardComposer {
+        if usesClipboardForTyping {
             helperSend(["op": "copy", "text": text], kind: "copy")
         } else {
             helperSend(["op": "paste", "text": text], kind: "paste")
@@ -510,7 +557,7 @@ final class RemoteControl {
 
     @discardableResult
     func sendDraft(_ text: String, session: UUID) -> Bool {
-        guard state.isReady, textSession == session, !text.isEmpty else { return false }
+        guard offersTextEditor, textSession == session, !text.isEmpty else { return false }
         paste(text)
         return true
     }
@@ -566,9 +613,10 @@ final class RemoteControl {
     }
 
     private func hintNotReady() {
+        if onInputUnavailable?() == true { return }
         switch state {
-        case .off: onToast?("Control is off. Turn it on with the hand button or Device > Control iPhone.")
-        case .noPhone: onToast?("Plug the iPhone in, or wait for it on Wi-Fi, to control it.")
+        case .off: onToast?("View Only. Press ⌘K to enable control.")
+        case .noPhone: onToast?(wirelessOnly ? "Checking the paired iPhone on Wi-Fi…" : "Unlock the connected iPhone and tap Trust.")
         case .helperNotRunning(let why): onToast?("Control isn't running: \(why)")
         case .connecting: onToast?("Still connecting to the iPhone…")
         case .failed(let message): onToast?("Control problem: \(message)")

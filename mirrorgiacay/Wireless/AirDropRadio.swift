@@ -4,13 +4,13 @@ import Foundation
 /// The Mac's AirDrop radio (`awdl0`) takes the Wi-Fi card away for a moment about twice a second, which shows as
 /// stutter in the Wi-Fi picture (measured in tools/wifi-test: 2.3 hiccups a second with it on, none with it off).
 ///
-/// Opt-in, off by default. Once the user agrees, mirrorgiacay installs a sudoers rule that lets their account run
+/// Opt-in, off by default. Once the user agrees, MirrorGiaCay installs a sudoers rule that lets their account run
 /// exactly `ifconfig awdl0 down` and `ifconfig awdl0 up` without a password (macOS asks for the password once, in its
-/// own dialog). From the first Wi-Fi picture on, the radio is held off until mirrorgiacay quits: a picture that drops
+/// own dialog). From the first Wi-Fi picture on, the radio is held off until MirrorGiaCay quits: a picture that drops
 /// and comes back, or a switch to the cable, doesn't turn it on in between. macOS turns it back on now and then
-/// (AirDrop, Handoff, a nearby device); the kernel says so on a routing socket the moment it happens, and mirrorgiacay
+/// (AirDrop, Handoff, a nearby device); the kernel says so on a routing socket the moment it happens, and MirrorGiaCay
 /// switches it off again straight away (about 20 ms, the time sudo takes), with a check every second as a backstop.
-/// It's turned back on when mirrorgiacay quits, or when the user turns the pause off. A crash leaves it off until the
+/// It's turned back on when MirrorGiaCay quits, or when the user turns the pause off. A crash leaves it off until the
 /// next launch (which turns it back on) or a restart.
 final class AirDropRadio {
     static let shared = AirDropRadio()
@@ -49,7 +49,7 @@ final class AirDropRadio {
         queue.async { [self] in resumeNow(force: true) }
     }
 
-    /// Wi-Fi mirroring started (true) or stopped (false). Once started, the radio stays off until mirrorgiacay quits:
+    /// Wi-Fi mirroring started (true) or stopped (false). Once started, the radio stays off until MirrorGiaCay quits:
     /// stopping doesn't turn it back on.
     func setMirroringOverWiFi(_ on: Bool) {
         guard on else { return }
@@ -101,7 +101,7 @@ final class AirDropRadio {
         // Already off before: left as it is, and not turned on afterwards (only a radio this app paused is).
         if Self.isUp(), Self.run("/usr/bin/sudo", ["-n", "/sbin/ifconfig", "awdl0", "down"]).status == 0 {
             UserDefaults.standard.set(true, forKey: Self.pausedKey)
-            Log.info("AirDrop radio: paused; it stays off until mirrorgiacay quits")
+            Log.info("AirDrop radio: paused; it stays off until MirrorGiaCay quits")
         }
         watch()
     }
@@ -200,7 +200,7 @@ final class AirDropRadio {
         /usr/bin/install -m 0440 -o root -g wheel "$t" \(rulePath); /bin/rm -f "$t"
         """
         let escaped = shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        let prompt = "mirrorgiacay wants to pause your Mac's AirDrop radio while mirroring over Wi-Fi."
+        let prompt = "MirrorGiaCay wants to pause your Mac's AirDrop radio while mirroring over Wi-Fi."
         let source = "do shell script \"\(escaped)\" with prompt \"\(prompt)\" with administrator privileges"
         var error: NSDictionary?
         NSAppleScript(source: source)?.executeAndReturnError(&error)

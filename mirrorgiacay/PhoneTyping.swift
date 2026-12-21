@@ -8,7 +8,7 @@ final class PhoneTyping: NSWindowController, NSWindowDelegate, NSTextViewDelegat
     private let send = NSButton()
     private var onFinish: ((String?) -> Void)?
 
-    init(initial: String, clipboardOnly: Bool, onFinish: @escaping (String?) -> Void) {
+    init(onFinish: @escaping (String?) -> Void) {
         self.onFinish = onFinish
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 368, height: 208),
                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -21,11 +21,9 @@ final class PhoneTyping: NSWindowController, NSWindowDelegate, NSTextViewDelegat
         super.init(window: panel)
         panel.delegate = self
         guard let root = panel.contentView else { return }
-        let detail = NSTextField(wrappingLabelWithString: clipboardOnly
-            ? L("Copy the text, then long-press the iPhone text field and choose Paste.",
-                "Sao chép văn bản, sau đó nhấn giữ ô nhập trên iPhone rồi chọn Dán.")
-            : L("Select a text field on iPhone first. Press ⌘Return to send this text.",
-                "Chọn ô nhập trên iPhone trước. Nhấn ⌘Return để chuyển văn bản."))
+        let detail = NSTextField(wrappingLabelWithString:
+            L("Press ⌘Return to copy. Then long-press the text field on iPhone and choose Paste.",
+              "Nhấn ⌘Return để chép. Sau đó nhấn giữ ô nhập trên iPhone rồi chọn Dán."))
         detail.textColor = .secondaryLabelColor
         detail.font = .systemFont(ofSize: 12)
         detail.frame = NSRect(x: 15, y: 162, width: 338, height: 36)
@@ -42,8 +40,6 @@ final class PhoneTyping: NSWindowController, NSWindowDelegate, NSTextViewDelegat
         editor.allowsUndo = true
         editor.font = .systemFont(ofSize: 15)
         editor.textContainerInset = NSSize(width: 5, height: 6)
-        editor.string = initial
-        editor.setSelectedRange(NSRange(location: initial.utf16.count, length: 0))
         editor.delegate = self
         root.addSubview(scroll)
         let cancel = NSButton(title: L("Cancel", "Hủy"), target: self, action: #selector(cancelText))
@@ -51,7 +47,7 @@ final class PhoneTyping: NSWindowController, NSWindowDelegate, NSTextViewDelegat
         cancel.keyEquivalent = "\u{1b}"
         cancel.frame = NSRect(x: 116, y: 10, width: 90, height: 32)
         root.addSubview(cancel)
-        send.title = clipboardOnly ? L("Copy to iPhone", "Chép vào iPhone") : L("Send to iPhone", "Gửi tới iPhone")
+        send.title = L("Copy to iPhone", "Chép vào iPhone")
         send.bezelStyle = .rounded
         send.bezelColor = .systemBlue
         send.frame = NSRect(x: 206, y: 10, width: 149, height: 32)
@@ -59,7 +55,7 @@ final class PhoneTyping: NSWindowController, NSWindowDelegate, NSTextViewDelegat
         send.keyEquivalentModifierMask = .command
         send.target = self
         send.action = #selector(sendText)
-        send.isEnabled = !initial.isEmpty
+        send.isEnabled = false
         root.addSubview(send)
         panel.initialFirstResponder = editor
     }

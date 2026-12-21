@@ -13,6 +13,9 @@ final class NativeDevice {
     /// Set before sharing the connected device with the input and UI queues.
     private(set) var osMajor: Int?
     var usingDisplayImages = false
+    /// Set once before publishing a Wi-Fi connection with a running CoreDevice
+    /// stream. AirPlay and compatible still images do not create that stream.
+    var hasDisplayStream = false
     var canStreamKeyboard: Bool {
         !usingDisplayImages && (osMajor ?? 27) >= 27 &&
             has(VirtualKeyboard.serviceName) && has(VirtualKeyboard.displayServiceName)
@@ -31,10 +34,7 @@ final class NativeDevice {
     /// `revealDeveloperMode`: when Developer Mode is off, make its switch appear in Settings before failing.
     convenience init(udid: String? = nil, revealDeveloperMode: Bool = false) throws {
         let started = Date()
-        let usb = try USBMux.listDevices().filter { $0.connectionType == "USB" }
-        let normalized = udid.map { $0.replacingOccurrences(of: "-", with: "").lowercased() }
-        guard let device = usb.first(where: { $0.udid.replacingOccurrences(of: "-", with: "").lowercased() == normalized })
-                ?? usb.first else {
+        guard let device = USBMux.usbDevice(in: try USBMux.listDevices(), matching: udid) else {
             throw NativeError("no iPhone on USB: plug it in and unlock it")
         }
         try self.init(lockdown: try Lockdown(device: device), revealDeveloperMode: revealDeveloperMode,

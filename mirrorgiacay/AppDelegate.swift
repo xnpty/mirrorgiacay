@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #else
         let architecture = "unknown"
         #endif
-        print("mirrorgiacay \(UpdateChecker.currentVersion) (\(architecture))")
+        print("MirrorGiaCay \(UpdateChecker.currentVersion) (\(architecture))")
         var source: CVPixelBuffer?
         guard CVPixelBufferCreate(nil, 128, 256, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
                                   nil, &source) == kCVReturnSuccess, let source,
@@ -71,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let result = LSRegisterURL(bundleURL as CFURL, true)
             Log.info("AirPlay receiver app registration \(result)")
         }
-        Log.info("mirrorgiacay \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") ?? "?") build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "?") starting on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        Log.info("MirrorGiaCay \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") ?? "?") build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "?") starting on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
         AirDropRadio.shared.recoverAtLaunch()
         windowController = MirrorWindowController()
         windowController.onShowConnection = { [weak self] in
@@ -170,21 +170,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let up = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
         let down = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
 
-        submenu("mirrorgiacay", [
-            item(L("About mirrorgiacay", "Giới thiệu mirrorgiacay"), #selector(showAbout), target: self),
+        submenu("MirrorGiaCay", [
+            item(L("About MirrorGiaCay", "Giới thiệu MirrorGiaCay"), #selector(showAbout), target: self),
             item(L("Check for Updates…", "Kiểm tra cập nhật…"), #selector(checkForUpdates), target: self),
             .separator(),
-            item(L("Hide mirrorgiacay", "Ẩn mirrorgiacay"), #selector(NSApplication.hide(_:)), "h"),
+            item(L("Hide MirrorGiaCay", "Ẩn MirrorGiaCay"), #selector(NSApplication.hide(_:)), "h"),
             item(L("Hide Others", "Ẩn ứng dụng khác"), #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             item(L("Show All", "Hiện tất cả"), #selector(NSApplication.unhideAllApplications(_:))),
             .separator(),
-            item(L("Quit mirrorgiacay", "Thoát mirrorgiacay"), #selector(NSApplication.terminate(_:)), "q"),
+            item(L("Quit MirrorGiaCay", "Thoát MirrorGiaCay"), #selector(NSApplication.terminate(_:)), "q"),
         ])
         submenu(L("File", "Tệp"), [
             item(L("Save Screenshot to Desktop", "Lưu ảnh chụp vào Màn hình nền"), #selector(MirrorWindowController.saveScreenshot), "s"),
             .separator(),
             item(L("Close Window", "Đóng cửa sổ"), #selector(NSWindow.performClose(_:)), "w"),
         ])
+        let compose = item(L("Type on iPhone…", "Nhập trên iPhone…"),
+                           #selector(MirrorWindowController.composeText), "t", target: windowController)
+        compose.isHidden = !windowController.remote.offersTextEditor
+        windowController.composeMenuItem = compose
         submenu(L("Edit", "Sửa"), [
             item(L("Undo", "Hoàn tác"), Selector(("undo:")), "z"),
             item(L("Redo", "Làm lại"), Selector(("redo:")), "z", [.command, .shift]),
@@ -193,8 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item(L("Copy", "Sao chép"), #selector(NSText.copy(_:)), "c"),
             item(L("Paste", "Dán"), #selector(MirrorView.paste(_:)), "v"),
             item(L("Select All", "Chọn tất cả"), #selector(NSText.selectAll(_:)), "a"),
-            .separator(),
-            item(L("Type on iPhone…", "Nhập trên iPhone…"), #selector(MirrorWindowController.composeText), "t"),
+            compose,
             .separator(),
             item(L("Emoji & Symbols", "Biểu tượng & Ký hiệu"), #selector(NSApplication.orderFrontCharacterPalette(_:)), " ", [.command, .control]),
         ])
@@ -221,7 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item(L("Mute iPhone Sound on Mac", "Tắt tiếng iPhone trên máy Mac"), #selector(MirrorWindowController.toggleSound), target: windowController),
         ])
         submenu(L("Device", "Thiết bị"), [
-            // mirrorgiacay's first shortcuts still work.
+            // MirrorGiaCay's first shortcuts still work.
             hidden(item("Home", #selector(MirrorWindowController.pressHome), "h", [.command, .shift])),
             hidden(item("App Switcher", #selector(MirrorWindowController.openAppSwitcher), "h", [.command, .shift, .control])),
             item(L("Volume Up", "Tăng âm lượng"), #selector(MirrorWindowController.volumeUp), up),
@@ -236,6 +239,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .separator(),
             item(L("Connect with USB", "Kết nối qua USB"), #selector(MirrorWindowController.connectWithCable)),
             item(L("Connect over Wi-Fi", "Kết nối qua Wi-Fi"), #selector(MirrorWindowController.connectOverWiFi)),
+            item(L("Pair iPhone over Wi-Fi…", "Ghép đôi iPhone qua Wi-Fi…"),
+                 #selector(MirrorWindowController.pairOverWiFi), target: windowController),
             item(L("Use While Locked…", "Dùng khi khóa…"), #selector(MirrorWindowController.useAppleMirroring)),
             item(L("Reconnect at Launch", "Kết nối lại khi mở"), #selector(MirrorWindowController.toggleLaunchConnection)),
             item(L("Pause AirDrop Radio on Wi-Fi", "Tạm dừng AirDrop khi dùng Wi-Fi"), #selector(MirrorWindowController.toggleAirDropPause)),
@@ -252,7 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .separator(),
             item(L("Send Feedback…", "Gửi phản hồi…"), #selector(sendFeedback), target: self),
             item(L("Report a Problem…", "Báo cáo sự cố…"), #selector(reportProblem), target: self),
-            item(L("mirrorgiacay Source…", "Mã nguồn mirrorgiacay…"), #selector(showSource), target: self),
+            item(L("MirrorGiaCay Source…", "Mã nguồn MirrorGiaCay…"), #selector(showSource), target: self),
             .separator(),
             item(L("Show Log File", "Hiện tệp nhật ký"), #selector(showLog), target: self),
         ])

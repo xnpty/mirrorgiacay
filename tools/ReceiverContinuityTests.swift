@@ -9,6 +9,26 @@ import Foundation
         precondition(CommandLine.arguments.count == 3)
         let portrait = try accessUnits(CommandLine.arguments[1])
         let landscape = try accessUnits(CommandLine.arguments[2])
+        for frame in [portrait, landscape] {
+            for i in 0...1 {
+                let units = AnnexBParser.nalUnits(in: frame[i])
+                guard let picture = H264Decoder.picture(units) else { preconditionFailure("incomplete access unit") }
+                precondition(picture.key == (i == 0))
+                let slices = units.filter { [1, 5].contains(($0.first ?? 0) & 31) }
+                precondition(slices.count >= 3)
+                var start = 0
+                for slice in slices {
+                    let length = picture.data[start..<(start+4)].reduce(0) { $0 * 256 + Int($1) }
+                    start += 4
+                    precondition(length == slice.count && picture.data[start..<(start+length)] == slice)
+                    start += length
+                }
+                precondition(start == picture.data.count)
+            }
+        }
+        precondition(H264Decoder.picture([Data([9, 16]), Data([6, 128])]) == nil)
+        precondition(H264Decoder.picture([Data([5])]) == nil)
+        print("PASS   Complete H.264 pictures, multiple slices, key frames and metadata-only access units")
         let router = VideoSessionRouter()
         let stream = IntelVideo()
         var pictures = [(size: CGSize, first: Bool)]()
@@ -34,6 +54,9 @@ import Foundation
         router.route(sessionID: 1, accessUnit: Data([0, 0, 1]))
         drain()
         precondition(errors.count == 1 && pictures.count == 1)
+        for unit in portrait.dropFirst().prefix(5) { router.route(sessionID: 1, accessUnit: unit) }
+        drain()
+        precondition(errors.count == 1 && pictures.count == 1, "wait for a key frame after damaged input")
         for unit in landscape.prefix(8) { router.route(sessionID: 1, accessUnit: unit) }
         drain()
         precondition(pictures.count == 2 && !pictures[1].first && pictures[1].size.width > pictures[1].size.height)
